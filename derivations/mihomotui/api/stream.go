@@ -127,3 +127,18 @@ func (c *Client) StreamTraffic(ctx context.Context, out chan<- Traffic) error {
 		}
 	})
 }
+
+func (c *Client) StreamMemory(ctx context.Context, out chan<- Memory) error {
+	return c.streamJSON(ctx, "/memory", func(data []byte) error {
+		var mem Memory
+		if err := json.Unmarshal(data, &mem); err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		select {
+		case out <- mem:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+}

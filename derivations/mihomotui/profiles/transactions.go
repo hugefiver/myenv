@@ -46,7 +46,7 @@ func (s *Store) ImportFile(ctx context.Context, source string) (Entry, error) {
 	if err := contextError(ctx); err != nil {
 		return Entry{}, err
 	}
-	return s.importData(filepath.Base(abs), KindFile, "", data)
+	return s.importData(filepath.Base(abs), KindFile, "", nil, data)
 }
 
 // ImportURL downloads a profile once, then stores both its bytes and source URL.
@@ -63,7 +63,7 @@ func (s *Store) ImportURL(ctx context.Context, rawURL string) (Entry, error) {
 	if s.downloader == nil {
 		return Entry{}, errors.New("profile downloader is not configured")
 	}
-	data, finalURL, err := s.downloader.DownloadProfile(ctx, rawURL)
+	data, finalURL, sub, err := s.downloadWithSub(ctx, rawURL)
 	if err != nil {
 		return Entry{}, fmt.Errorf("download profile: %w", err)
 	}
@@ -77,7 +77,45 @@ func (s *Store) ImportURL(ctx context.Context, rawURL string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	return s.importData(name, KindURL, rawURL, data)
+	return s.importData(name, KindURL, rawURL, sub, data)
+}
+
+func (s *Store) downloadWithSub(ctx context.Context, rawURL string) ([]byte, string, *SubscriptionInfo, error) {
+	if hd, ok := s.downloader.(headerDownloader); ok {
+		data, finalURL, header, err := hd.DownloadProfileWithHeader(ctx, rawURL)
+		if err != nil {
+			return nil, "", nil, err
+		}
+		return data, finalURL, parseSubscriptionHeader(header), nil
+	}
+	data, finalURL, err := s.downloader.DownloadProfile(ctx, rawURL)
+	return data, finalURL, nil, err
+}
+
+// Rename changes the display name of an owned profile.
+func (s *Store) Rename(ctx context.Context, id, newName string) (Entry, error) {
+	s.mutationMu.Lock()
+	defer s.mutationMu.Unlock()
+
+	if err := contextError(ctx); err != nil {
+		return Entry{}, err
+	}
+	if newName == "" {
+		return Entry{}, errors.New("profile name is empty")
+	}
+	current := s.Snapshot()
+	position := profilePosition(current, id)
+	if position < 0 {
+		return Entry{}, ErrProfileNotFound
+	}
+	next := cloneSnapshot(current)
+	next.Profiles[position].Name = newName
+	next.Profiles[position].UpdatedAt = s.now().UTC()
+	if err := s.writeIndexFn(next); err != nil {
+		return Entry{}, fmt.Errorf("persist renamed profile metadata: %w", err)
+	}
+	s.publish(next)
+	return next.Profiles[position], nil
 }
 
 // Delete removes an inactive owned profile. Metadata is durable before cleanup.
@@ -133,7 +171,7 @@ func (s *Store) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
-func (s *Store) importData(name string, kind Kind, sourceURL string, data []byte) (Entry, error) {
+func (s *Store) importData(name string, kind Kind, sourceURL string, sub *SubscriptionInfo, data []byte) (Entry, error) {
 	current := s.Snapshot()
 	id, err := s.newID(current)
 	if err != nil {
@@ -151,13 +189,14 @@ func (s *Store) importData(name string, kind Kind, sourceURL string, data []byte
 
 	now := s.now().UTC()
 	entry := Entry{
-		ID:        id,
-		Name:      name,
-		Kind:      kind,
-		File:      profileFileName(id),
-		URL:       sourceURL,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:           id,
+		Name:         name,
+		Kind:         kind,
+		File:         profileFileName(id),
+		URL:          sourceURL,
+		Subscription: sub,
+		CreatedAt:    now,
+		UpdatedAt:    now,
 	}
 	next := cloneSnapshot(current)
 	next.Profiles = append(next.Profiles, entry)

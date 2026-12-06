@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,12 +25,16 @@ const (
 
 type Client struct {
 	baseURL             *url.URL
+	unixSocket          string
 	Secret              string
 	HTTP                *http.Client
 	directProfileClient func() (*http.Client, error)
 }
 
 func New(base, secret string) (*Client, error) {
+	if strings.HasPrefix(base, "unix://") {
+		return NewUnix(strings.TrimPrefix(base, "unix://"), secret)
+	}
 	baseURL, err := parseBaseURL(base)
 	if err != nil {
 		return nil, err
@@ -38,6 +43,27 @@ func New(base, secret string) (*Client, error) {
 		baseURL:             baseURL,
 		Secret:              secret,
 		HTTP:                &http.Client{Timeout: 10 * time.Second},
+		directProfileClient: newDirectProfileClient,
+	}, nil
+}
+
+func NewUnix(socketPath, secret string) (*Client, error) {
+	socketPath = strings.TrimSpace(socketPath)
+	if socketPath == "" {
+		return nil, errors.New("unix socket path is empty")
+	}
+	baseURL, _ := url.Parse("http://mihomo.local")
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	transport := &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", socketPath)
+		},
+	}
+	return &Client{
+		baseURL:             baseURL,
+		unixSocket:          socketPath,
+		Secret:              secret,
+		HTTP:                &http.Client{Timeout: 10 * time.Second, Transport: transport},
 		directProfileClient: newDirectProfileClient,
 	}, nil
 }
@@ -84,7 +110,7 @@ func validateDownloadURL(u *url.URL) error {
 }
 
 func (c *Client) Warning() string {
-	if c.baseURL.Scheme == "https" {
+	if c.unixSocket != "" || c.baseURL.Scheme == "https" {
 		return ""
 	}
 	host := c.baseURL.Hostname()
@@ -358,6 +384,50 @@ func (c *Client) SetTun(ctx context.Context, enable bool) error {
 	return c.PatchConfig(ctx, map[string]any{"tun": map[string]any{"enable": enable}})
 }
 
+func (c *Client) SetTunStack(ctx context.Context, stack string) error {
+	return c.PatchConfig(ctx, map[string]any{"tun": map[string]any{"stack": stack}})
+}
+
+func (c *Client) SetUnifiedDelay(ctx context.Context, enable bool) error {
+	return c.PatchConfig(ctx, map[string]bool{"unified-delay": enable})
+}
+
+func (c *Client) Rules(ctx context.Context) ([]Rule, error) {
+	var response RulesResp
+	if err := c.do(ctx, http.MethodGet, "/rules", nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Rules, nil
+}
+
+func (c *Client) RuleProviders(ctx context.Context) (map[string]RuleProvider, error) {
+	var response RuleProvidersResp
+	if err := c.do(ctx, http.MethodGet, "/providers/rules", nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Providers, nil
+}
+
+func (c *Client) UpdateRuleProvider(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodPut, "/providers/rules/"+url.PathEscape(name), nil, nil)
+}
+
+func (c *Client) DNSQuery(ctx context.Context, name, qtype string) (*DNSQueryResp, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("dns query domain is empty")
+	}
+	if qtype == "" {
+		qtype = "A"
+	}
+	endpoint := fmt.Sprintf("/dns/query?name=%s&type=%s", url.QueryEscape(name), url.QueryEscape(strings.ToUpper(qtype)))
+	var response DNSQueryResp
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &response); err != nil {
+		return nil, err
+	}
+	return &response, nil
+}
+
 func (c *Client) SetIPv6(ctx context.Context, enable bool) error {
 	return c.PatchConfig(ctx, map[string]bool{"ipv6": enable})
 }
@@ -433,60 +503,78 @@ func (e *profileRedirectError) Error() string {
 }
 
 func (c *Client) DownloadProfile(ctx context.Context, rawURL string) ([]byte, string, error) {
+	data, finalURL, _, err := c.DownloadProfileWithHeader(ctx, rawURL)
+	return data, finalURL, err
+}
+
+func (c *Client) DownloadProfileWithInfo(ctx context.Context, rawURL string) ([]byte, string, *SubscriptionInfo, error) {
+	data, finalURL, header, err := c.DownloadProfileWithHeader(ctx, rawURL)
+	if err != nil {
+		return nil, "", nil, err
+	}
+	return data, finalURL, ParseSubscriptionUserinfo(header), nil
+}
+
+func (c *Client) DownloadProfileWithHeader(ctx context.Context, rawURL string) ([]byte, string, string, error) {
 	downloadURL, err := url.Parse(rawURL)
 	label := downloadLabel(downloadURL)
 	if err != nil {
-		return nil, "", &profileDownloadError{label: label, category: "invalid download URL"}
+		return nil, "", "", &profileDownloadError{label: label, category: "invalid download URL"}
 	}
 	if err := validateDownloadURL(downloadURL); err != nil {
-		return nil, "", &profileDownloadError{label: label, category: "invalid download URL"}
+		return nil, "", "", &profileDownloadError{label: label, category: "invalid download URL"}
 	}
 
 	var originalCheckRedirect func(*http.Request, []*http.Request) error
-	if c.HTTP != nil {
-		originalCheckRedirect = c.HTTP.CheckRedirect
+	baseHTTP := c.HTTP
+	if c.unixSocket != "" {
+		// Remote profile URLs must not be dialed over the local controller unix socket.
+		baseHTTP = nil
 	}
-	normalHTTP := newProfileDownloadHTTP(c.HTTP, originalCheckRedirect)
-	data, finalURL, normalErr := downloadProfileAttempt(ctx, normalHTTP, downloadURL, label)
+	if baseHTTP != nil {
+		originalCheckRedirect = baseHTTP.CheckRedirect
+	}
+	normalHTTP := newProfileDownloadHTTP(baseHTTP, originalCheckRedirect)
+	data, finalURL, header, normalErr := downloadProfileAttempt(ctx, normalHTTP, downloadURL, label)
 	if normalErr == nil {
-		return data, finalURL, nil
+		return data, finalURL, header, nil
 	}
 	if !normalErr.retry || ctx.Err() != nil || c.directProfileClient == nil {
-		return nil, "", normalErr
+		return nil, "", "", normalErr
 	}
 
 	directClient, err := c.directProfileClient()
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, "", newProfileTransportError(ctx, label, ctxErr)
+		return nil, "", "", newProfileTransportError(ctx, label, ctxErr)
 	}
 	if err != nil || directClient == nil {
-		return nil, "", normalErr
+		return nil, "", "", normalErr
 	}
 	directHTTP := newProfileDownloadHTTP(directClient, originalCheckRedirect)
-	data, finalURL, directErr := downloadProfileAttempt(ctx, directHTTP, downloadURL, label)
+	data, finalURL, header, directErr := downloadProfileAttempt(ctx, directHTTP, downloadURL, label)
 	if directErr == nil {
-		return data, finalURL, nil
+		return data, finalURL, header, nil
 	}
 	if directErr.directUnavailable {
-		return nil, "", normalErr
+		return nil, "", "", normalErr
 	}
-	return nil, "", &profileDownloadFallbackError{label: label, normal: normalErr, direct: directErr}
+	return nil, "", "", &profileDownloadFallbackError{label: label, normal: normalErr, direct: directErr}
 }
 
-func downloadProfileAttempt(ctx context.Context, client *http.Client, downloadURL *url.URL, label string) ([]byte, string, *profileDownloadError) {
+func downloadProfileAttempt(ctx context.Context, client *http.Client, downloadURL *url.URL, label string) ([]byte, string, string, *profileDownloadError) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL.String(), nil)
 	if err != nil {
-		return nil, "", &profileDownloadError{label: label, category: "request creation failed", cause: safeProfileDownloadCause(ctx, err)}
+		return nil, "", "", &profileDownloadError{label: label, category: "request creation failed", cause: safeProfileDownloadCause(ctx, err)}
 	}
 	req.Header.Del("Authorization")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, "", newProfileTransportError(ctx, label, err)
+		return nil, "", "", newProfileTransportError(ctx, label, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return nil, "", &profileDownloadError{label: label, category: fmt.Sprintf("http %d", resp.StatusCode)}
+		return nil, "", "", &profileDownloadError{label: label, category: fmt.Sprintf("http %d", resp.StatusCode)}
 	}
 	data, err := readBounded(resp.Body, MaxBodyBytes)
 	if err != nil {
@@ -495,13 +583,51 @@ func downloadProfileAttempt(ctx context.Context, client *http.Client, downloadUR
 		if errors.As(err, &limitErr) {
 			category = limitErr.Error()
 		}
-		return nil, "", &profileDownloadError{label: label, category: category, cause: safeProfileDownloadCause(ctx, err)}
+		return nil, "", "", &profileDownloadError{label: label, category: category, cause: safeProfileDownloadCause(ctx, err)}
 	}
 	finalURL := downloadURL.String()
 	if resp.Request != nil && resp.Request.URL != nil {
 		finalURL = resp.Request.URL.String()
 	}
-	return data, finalURL, nil
+	return data, finalURL, resp.Header.Get("Subscription-Userinfo"), nil
+}
+
+func ParseSubscriptionUserinfo(raw string) *SubscriptionInfo {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var info SubscriptionInfo
+	found := false
+	for _, part := range strings.Split(raw, ";") {
+		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(kv[0]))
+		val, err := strconv.ParseInt(strings.TrimSpace(kv[1]), 10, 64)
+		if err != nil || val < 0 {
+			continue
+		}
+		switch key {
+		case "upload":
+			info.Upload = val
+			found = true
+		case "download":
+			info.Download = val
+			found = true
+		case "total":
+			info.Total = val
+			found = true
+		case "expire":
+			info.Expire = val
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return &info
 }
 
 func newProfileTransportError(ctx context.Context, label string, err error) *profileDownloadError {

@@ -118,6 +118,54 @@ type Traffic struct {
 	DownTotal int64 `json:"downTotal"`
 }
 
+type Memory struct {
+	Inuse   uint64 `json:"inuse"`
+	Oslimit uint64 `json:"oslimit"`
+}
+
+type Rule struct {
+	Type    string `json:"type"`
+	Payload string `json:"payload"`
+	Proxy   string `json:"proxy"`
+	Size    int    `json:"size,omitempty"`
+}
+
+type RulesResp struct {
+	Rules []Rule `json:"rules"`
+}
+
+type RuleProvider struct {
+	Name        string `json:"name"`
+	Type        string `json:"type"`
+	VehicleType string `json:"vehicleType"`
+	Behavior    string `json:"behavior"`
+	Format      string `json:"format,omitempty"`
+	RuleCount   int    `json:"ruleCount"`
+	UpdatedAt   string `json:"updatedAt,omitempty"`
+}
+
+type RuleProvidersResp struct {
+	Providers map[string]RuleProvider `json:"providers"`
+}
+
+type DNSQuestion struct {
+	Name  string `json:"Name"`
+	Qtype int    `json:"Qtype"`
+}
+
+type DNSAnswer struct {
+	Name string `json:"name"`
+	Type int    `json:"type"`
+	TTL  int    `json:"TTL"`
+	Data string `json:"data"`
+}
+
+type DNSQueryResp struct {
+	Status   int           `json:"Status"`
+	Question []DNSQuestion `json:"Question"`
+	Answer   []DNSAnswer   `json:"Answer"`
+}
+
 type Tun struct {
 	Enable       bool   `json:"enable"`
 	Device       string `json:"device,omitempty"`

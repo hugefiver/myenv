@@ -33,15 +33,24 @@ const (
 	KindURL  Kind = "url"
 )
 
+// SubscriptionInfo captures traffic quota and expiry from Subscription-Userinfo.
+type SubscriptionInfo struct {
+	Upload   int64 `json:"upload,omitempty"`
+	Download int64 `json:"download,omitempty"`
+	Total    int64 `json:"total,omitempty"`
+	Expire   int64 `json:"expire,omitempty"`
+}
+
 // Entry is one owned profile and its immutable source metadata.
 type Entry struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Kind      Kind      `json:"kind"`
-	File      string    `json:"file"`
-	URL       string    `json:"url,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Kind         Kind              `json:"kind"`
+	File         string            `json:"file"`
+	URL          string            `json:"url,omitempty"`
+	Subscription *SubscriptionInfo `json:"subscription,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
+	UpdatedAt    time.Time         `json:"updated_at"`
 }
 
 // Snapshot is the complete persisted profile index.
@@ -54,6 +63,10 @@ type Snapshot struct {
 // Downloader is intentionally structural so api.Client can satisfy it directly.
 type Downloader interface {
 	DownloadProfile(context.Context, string) ([]byte, string, error)
+}
+
+type headerDownloader interface {
+	DownloadProfileWithHeader(context.Context, string) ([]byte, string, string, error)
 }
 
 // Store keeps profile metadata and content under one application-owned root.
@@ -133,6 +146,23 @@ func (s *Store) Snapshot() Snapshot {
 	s.stateMu.RLock()
 	defer s.stateMu.RUnlock()
 	return cloneSnapshot(s.state)
+}
+
+// Path returns the absolute path of the owned YAML file for id.
+func (s *Store) Path(id string) (string, error) {
+	s.stateMu.RLock()
+	found := false
+	for _, entry := range s.state.Profiles {
+		if entry.ID == id {
+			found = true
+			break
+		}
+	}
+	s.stateMu.RUnlock()
+	if !found {
+		return "", ErrProfileNotFound
+	}
+	return s.profilePath(id), nil
 }
 
 // Read returns a bounded copy of the owned profile content identified by id.

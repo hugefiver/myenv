@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -63,11 +64,53 @@ func emptySnapshot() Snapshot {
 
 func cloneSnapshot(state Snapshot) Snapshot {
 	copy := state
-	copy.Profiles = append([]Entry(nil), state.Profiles...)
-	if copy.Profiles == nil {
-		copy.Profiles = []Entry{}
+	copy.Profiles = make([]Entry, len(state.Profiles))
+	for i, entry := range state.Profiles {
+		if entry.Subscription != nil {
+			sub := *entry.Subscription
+			entry.Subscription = &sub
+		}
+		copy.Profiles[i] = entry
 	}
 	return copy
+}
+
+func parseSubscriptionHeader(raw string) *SubscriptionInfo {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var info SubscriptionInfo
+	found := false
+	for _, part := range strings.Split(raw, ";") {
+		kv := strings.SplitN(strings.TrimSpace(part), "=", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(kv[0]))
+		val, err := strconv.ParseInt(strings.TrimSpace(kv[1]), 10, 64)
+		if err != nil || val < 0 {
+			continue
+		}
+		switch key {
+		case "upload":
+			info.Upload = val
+			found = true
+		case "download":
+			info.Download = val
+			found = true
+		case "total":
+			info.Total = val
+			found = true
+		case "expire":
+			info.Expire = val
+			found = true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return &info
 }
 
 func validateSnapshot(state Snapshot) error {

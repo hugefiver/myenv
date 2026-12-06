@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"os"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -13,19 +15,46 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	base := os.Getenv("MIHOMO_API")
+func parseClientFromArgs(args []string, getenv func(string) string) (*api.Client, error) {
+	fs := flag.NewFlagSet("mihomotui", flag.ContinueOnError)
+	apiFlag := fs.String("api", "", "Mihomo controller API URL (overrides MIHOMO_API)")
+	secretFlag := fs.String("secret", "", "Mihomo controller secret (overrides MIHOMO_SECRET)")
+	socketFlag := fs.String("socket", "", "Mihomo controller unix socket path (overrides MIHOMO_SOCKET)")
+	if err := fs.Parse(args); err != nil {
+		return nil, err
+	}
+
+	secret := strings.TrimSpace(*secretFlag)
+	if secret == "" {
+		secret = getenv("MIHOMO_SECRET")
+	}
+
+	socket := strings.TrimSpace(*socketFlag)
+	if socket == "" && strings.TrimSpace(*apiFlag) == "" {
+		socket = strings.TrimSpace(getenv("MIHOMO_SOCKET"))
+	}
+	if socket != "" {
+		return api.NewUnix(socket, secret)
+	}
+
+	base := strings.TrimSpace(*apiFlag)
+	if base == "" {
+		base = strings.TrimSpace(getenv("MIHOMO_API"))
+	}
 	if base == "" {
 		base = "http://127.0.0.1:9090"
 	}
-	secret := os.Getenv("MIHOMO_SECRET")
-	client, err := api.New(base, secret)
+	return api.New(base, secret)
+}
+
+func run(args []string) error {
+	client, err := parseClientFromArgs(args, os.Getenv)
 	if err != nil {
 		return fmt.Errorf("configure Mihomo API: %w", err)
 	}

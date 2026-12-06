@@ -121,7 +121,7 @@ func (s *Store) RefreshURL(ctx context.Context, id string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	data, _, err := s.downloader.DownloadProfile(ctx, entry.URL)
+	data, _, sub, err := s.downloadWithSub(ctx, entry.URL)
 	if err != nil {
 		return Entry{}, fmt.Errorf("download profile: %w", err)
 	}
@@ -164,6 +164,9 @@ func (s *Store) RefreshURL(ctx context.Context, id string) (Entry, error) {
 	}
 
 	entry.UpdatedAt = s.now().UTC()
+	if sub != nil {
+		entry.Subscription = sub
+	}
 	next := cloneSnapshot(current)
 	next.Profiles[position] = entry
 	if err := s.writeIndexFn(next); err != nil {
