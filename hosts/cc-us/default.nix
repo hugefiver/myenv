@@ -134,11 +134,11 @@
 
   services.logrotate.enable = true;
 
-  services.journald.extraConfig = ''
-    Compress=yes
-    MaxRetentionSec=1week
-    SystemMaxUse=300M
-  '';
+  services.journald.settings.Journal = {
+    Compress = true;
+    MaxRetentionSec = "1week";
+    SystemMaxUse = "300M";
+  };
 
   virtualisation.docker = {
     enable = true;

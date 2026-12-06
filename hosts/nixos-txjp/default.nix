@@ -163,9 +163,9 @@
 
   services.logrotate.enable = true;
 
-  services.journald.extraConfig = ''
-    Compress=yes
-  '';
+  services.journald.settings.Journal = {
+    Compress = true;
+  };
 
   virtualisation.docker = {
     enable = true;
