@@ -22,6 +22,11 @@ const (
 	maxLogTextBytes = 4 << 20
 )
 
+type logVisualLine struct {
+	typ  string
+	text string
+}
+
 type logsModel struct {
 	ctx        context.Context
 	cli        *api.Client
@@ -32,6 +37,8 @@ type logsModel struct {
 	send       func(tea.Msg)
 	level      string
 	auto       bool
+	searching  bool
+	search     string
 	scroll     int
 	width      int
 	height     int
@@ -42,6 +49,13 @@ type logsModel struct {
 
 func newLogsModel(ctx context.Context, cli *api.Client, bus *messageBus) *logsModel {
 	return &logsModel{ctx: ctx, cli: cli, bus: bus, level: "info", auto: true}
+}
+
+func (m *logsModel) helpMode() string {
+	if m.searching {
+		return "search"
+	}
+	return ""
 }
 
 func (m *logsModel) start(send func(tea.Msg)) tea.Cmd {
@@ -79,6 +93,32 @@ func (m *logsModel) stop() {
 	stopStream(&m.generation, &m.cancel)
 }
 
+func (m *logsModel) visibleLines() []logVisualLine {
+	query := strings.ToLower(strings.TrimSpace(m.search))
+	lines := make([]logVisualLine, 0, len(m.entries))
+	for _, e := range m.entries {
+		if query != "" &&
+			!strings.Contains(strings.ToLower(e.Payload), query) &&
+			!strings.Contains(strings.ToLower(e.Type), query) {
+			continue
+		}
+		for _, part := range strings.Split(e.Payload, "\n") {
+			lines = append(lines, logVisualLine{typ: e.Type, text: part})
+		}
+	}
+	return lines
+}
+
+func (m *logsModel) clampScroll() {
+	max := m.maxScroll()
+	if m.scroll < 0 {
+		m.scroll = 0
+	}
+	if m.scroll > max {
+		m.scroll = max
+	}
+}
+
 func (m *logsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 	switch v := msg.(type) {
 	case logEntryMsg:
@@ -101,8 +141,48 @@ func (m *logsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 		if m.auto {
 			m.scroll = m.maxScroll()
 		}
+	case tea.PasteMsg:
+		if m.searching {
+			m.search += v.Content
+			m.clampScroll()
+		}
+		return nil, "", false
+	case tea.MouseWheelMsg:
+		switch v.Button {
+		case tea.MouseWheelUp:
+			m.auto = false
+			if m.scroll > 0 {
+				m.scroll--
+			}
+		case tea.MouseWheelDown:
+			if m.scroll < m.maxScroll() {
+				m.scroll++
+			}
+			if m.scroll >= m.maxScroll() {
+				m.auto = true
+			}
+		}
+		return nil, "", false
 	case tea.KeyPressMsg:
+		if m.searching {
+			return m.handleSearchKey(v)
+		}
 		switch v.String() {
+		case "/":
+			m.searching = true
+			m.search = ""
+			m.clampScroll()
+			return nil, "filter logs:", false
+		case "esc":
+			if m.search != "" {
+				m.search = ""
+				if m.auto {
+					m.scroll = m.maxScroll()
+				} else {
+					m.clampScroll()
+				}
+				return nil, "filter cleared", false
+			}
 		case "r":
 			return m.start(m.send), "logs retrying", false
 		case "l":
@@ -117,12 +197,30 @@ func (m *logsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 			if m.scroll < m.maxScroll() {
 				m.scroll++
 			}
+			if m.scroll >= m.maxScroll() {
+				m.auto = true
+			}
+		case "pgup":
+			m.auto = false
+			m.scroll -= m.viewLines()
+			if m.scroll < 0 {
+				m.scroll = 0
+			}
+		case "pgdown":
+			m.scroll += m.viewLines()
+			if m.scroll >= m.maxScroll() {
+				m.scroll = m.maxScroll()
+				m.auto = true
+			}
+		case "home":
+			m.auto = false
+			m.scroll = 0
 		case "a":
 			m.auto = !m.auto
 			if m.auto {
 				m.scroll = m.maxScroll()
 			}
-		case "g":
+		case "g", "G", "end":
 			m.scroll = m.maxScroll()
 			m.auto = true
 		case "c":
@@ -130,6 +228,26 @@ func (m *logsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 			m.textBytes = 0
 			m.scroll = 0
 		}
+	}
+	return nil, "", false
+}
+
+func (m *logsModel) handleSearchKey(k tea.KeyPressMsg) (tea.Cmd, string, bool) {
+	switch k.Code {
+	case tea.KeyEsc:
+		m.searching = false
+		m.search = ""
+	case tea.KeyEnter:
+		m.searching = false
+	case tea.KeyBackspace:
+		m.search = removeLastRune(m.search)
+	default:
+		m.search = appendKeyRunes(m.search, k)
+	}
+	if m.auto {
+		m.scroll = m.maxScroll()
+	} else {
+		m.clampScroll()
 	}
 	return nil, "", false
 }
@@ -171,7 +289,7 @@ func logTextBytes(entry api.LogEntry) int {
 
 func (m *logsModel) maxScroll() int {
 	view := m.viewLines()
-	n := len(m.entries) - view
+	n := len(m.visibleLines()) - view
 	if n < 0 {
 		return 0
 	}
@@ -179,9 +297,9 @@ func (m *logsModel) maxScroll() int {
 }
 
 func (m *logsModel) viewLines() int {
-	v := m.height - 6
-	if v < 5 {
-		v = 5
+	v := m.height - 3
+	if v < 3 {
+		v = 3
 	}
 	return v
 }
@@ -196,24 +314,44 @@ func (m *logsModel) View() string {
 		segment(stTitle, "Logs"),
 		segment(stMuted, "  level="+m.level+"  auto="+auto),
 	}
+	if m.searching || m.search != "" {
+		tag := "/" + termtext.Truncate(m.search, m.width)
+		if m.searching {
+			tag += "_"
+		}
+		header = append(header, segment(stMark, "  "+tag))
+	}
 	if m.dropped > 0 {
 		header = append(header, segment(stWarn, "  dropped="+formatInt(int(m.dropped))))
 	}
 	if m.errText != "" {
 		header = append(header, segment(stErr, "  error="+m.errText))
 	}
-	header = append(header, segment(stMuted, "  (l=level, a=toggle, c=clear, g=bottom, r=retry)"))
 	b.WriteString(renderTextLine(m.width, header...))
 	b.WriteString("\n\n")
+
+	lines := m.visibleLines()
 	view := m.viewLines()
+	max := len(lines) - view
+	if max < 0 {
+		max = 0
+	}
+	if m.auto {
+		m.scroll = max
+	} else if m.scroll > max {
+		m.scroll = max
+	}
+	if m.scroll < 0 {
+		m.scroll = 0
+	}
 	start := m.scroll
 	end := start + view
-	if end > len(m.entries) {
-		end = len(m.entries)
+	if end > len(lines) {
+		end = len(lines)
 	}
-	for _, e := range m.entries[start:end] {
+	for _, line := range lines[start:end] {
 		col := stBase
-		switch strings.ToLower(e.Type) {
+		switch strings.ToLower(line.typ) {
 		case "debug":
 			col = stMuted
 		case "warning":
@@ -223,11 +361,16 @@ func (m *logsModel) View() string {
 		case "info":
 			col = stOK
 		}
-		for _, line := range strings.Split(e.Payload, "\n") {
-			b.WriteString(renderTextLine(m.width,
-				segment(col, "["+e.Type+"] "),
-				segment(col, line),
-			) + "\n")
+		b.WriteString(renderTextLine(m.width,
+			segment(col, "["+line.typ+"] "),
+			segment(col, line.text),
+		) + "\n")
+	}
+	if len(lines) == 0 {
+		if m.search != "" {
+			b.WriteString(renderTextLine(m.width, segment(stMuted, "no matching logs")))
+		} else {
+			b.WriteString(renderTextLine(m.width, segment(stMuted, "waiting for logs...")))
 		}
 	}
 	return b.String()

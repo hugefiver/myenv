@@ -2,6 +2,9 @@ package ui
 
 import (
 	"fmt"
+	"strings"
+
+	"mihomotui/internal/termtext"
 )
 
 type tab int
@@ -10,6 +13,7 @@ const (
 	tabGroups tab = iota
 	tabProxies
 	tabConns
+	tabRules
 	tabLogs
 	tabTraffic
 	tabProfiles
@@ -17,19 +21,55 @@ const (
 	tabCount
 )
 
-var tabNames = [...]string{"1 Groups", "2 Proxies", "3 Conns", "4 Logs", "5 Traffic", "6 Profiles", "7 Config"}
+var tabNames = [...]string{
+	"1 Groups",
+	"2 Proxies",
+	"3 Conns",
+	"4 Rules",
+	"5 Logs",
+	"6 Traffic",
+	"7 Profiles",
+	"8 Config",
+}
 
-func renderTabs(active tab, width int) string {
+func tabAtX(x int) (tab, bool) {
+	if x < 0 {
+		return 0, false
+	}
+	pos := 0
+	for i := tab(0); i < tabCount; i++ {
+		w := termtext.Width(" " + tabNames[i] + " ")
+		if x >= pos && x < pos+w {
+			return i, true
+		}
+		pos += w
+	}
+	return 0, false
+}
+
+func renderTabs(active tab, width int, summary string) string {
 	if width <= 0 {
 		return ""
 	}
-	cells := make([]textSegment, 0, tabCount)
+	cells := make([]textSegment, 0, int(tabCount)+2)
+	used := 0
 	for i := tab(0); i < tabCount; i++ {
 		s := stTabIdle
 		if i == active {
 			s = stTabActive
 		}
-		cells = append(cells, segment(s, " "+tabNames[i]+" "))
+		label := " " + tabNames[i] + " "
+		used += termtext.Width(label)
+		cells = append(cells, segment(s, label))
+	}
+	summary = termtext.SingleLine(summary)
+	if summary != "" {
+		summaryLabel := " " + summary + " "
+		sumW := termtext.Width(summaryLabel)
+		if gap := width - used - sumW; gap >= 2 {
+			cells = append(cells, segment(stTabIdle, strings.Repeat(" ", gap)))
+			cells = append(cells, segment(stCyan, summaryLabel))
+		}
 	}
 	return stTabBar.Width(width).Render(renderTextLine(width, cells...))
 }

@@ -379,8 +379,12 @@ func TestProfileDeleteActiveAndInactive(t *testing.T) {
 
 	model.cursor = profileIndex(model, active.ID)
 	cmd, status, isErr := model.handleKey(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	if cmd != nil || isErr || !strings.Contains(status, "confirm delete") {
+		t.Fatalf("delete arm = cmd %v, status %q, error %v", cmd != nil, status, isErr)
+	}
+	cmd, status, isErr = model.handleKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
 	if cmd == nil || status == "cannot delete active profile" || isErr {
-		t.Fatalf("delete start = cmd %v, status %q, error %v", cmd != nil, status, isErr)
+		t.Fatalf("delete confirm = cmd %v, status %q, error %v", cmd != nil, status, isErr)
 	}
 	status, isErr = executeProfileCommand(t, model, cmd)
 	if !isErr || status != "cannot delete active profile" {
@@ -389,6 +393,17 @@ func TestProfileDeleteActiveAndInactive(t *testing.T) {
 
 	model.cursor = profileIndex(model, inactive.ID)
 	cmd, _, _ = model.handleKey(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	if cmd != nil {
+		t.Fatal("first d deleted without confirmation")
+	}
+	// Cancel confirmation with esc
+	cmd, status, isErr = model.handleKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+	if cmd != nil || isErr || status != "delete canceled" {
+		t.Fatalf("cancel delete = cmd %v, status %q, error %v", cmd != nil, status, isErr)
+	}
+	// Confirm with d then y
+	model.handleKey(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	cmd, _, _ = model.handleKey(tea.KeyPressMsg{Code: 'y', Text: "y"})
 	status, isErr = executeProfileCommand(t, model, cmd)
 	if isErr || status != "deleted: source.yaml" {
 		t.Fatalf("inactive delete status = %q, error = %v", status, isErr)

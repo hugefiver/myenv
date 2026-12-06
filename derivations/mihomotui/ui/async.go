@@ -20,6 +20,7 @@ const (
 	profileRequestActivation
 	profileRequestRefresh
 	profileRequestDelete
+	profileRequestRename
 )
 
 const (
@@ -145,6 +146,19 @@ func (m *profilesModel) deleteProfile(index int) (tea.Cmd, string, bool) {
 	}, "deleting profile", false
 }
 
+func (m *profilesModel) renameProfile(id, newName string) (tea.Cmd, string, bool) {
+	request, ok := m.beginProfileRequest(profileRequestRename, id)
+	if !ok {
+		return nil, "profile operation already in progress", true
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(m.ctx, reqTimeout)
+		defer cancel()
+		entry, err := m.store.Rename(ctx, id, newName)
+		return profileResultMsg{request: request, entry: entry, persisted: err == nil, err: err}
+	}, "renaming profile", false
+}
+
 func (m *profilesModel) activate(id string) (bool, error) {
 	ctx, cancel := context.WithTimeout(m.ctx, profileActivationTimeout)
 	defer cancel()
@@ -208,6 +222,11 @@ func (m *profilesModel) handleProfileResult(result profileResultMsg) (tea.Cmd, s
 			return nil, fmt.Sprintf("delete failed: %v", result.err), true
 		}
 		return nil, fmt.Sprintf("deleted: %s", name), false
+	case profileRequestRename:
+		if result.err != nil {
+			return nil, fmt.Sprintf("rename failed: %v", result.err), true
+		}
+		return nil, fmt.Sprintf("renamed: %s", name), false
 	}
 	return nil, "", false
 }

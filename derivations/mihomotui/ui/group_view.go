@@ -51,7 +51,24 @@ func (m *groupsModel) renderHeader() string {
 	if !m.showHidden && m.hasHiddenGroups() {
 		parts = append(parts, segment(stMuted, "   (hidden groups, H to show)"))
 	}
+	if m.sortByDelay {
+		parts = append(parts, segment(stCyan, "   [sort:delay]"))
+	}
+	if m.hideTimeout {
+		parts = append(parts, segment(stWarn, "   [hide:timeout]"))
+	}
 	return renderTextLine(m.width, parts...)
+}
+
+func (m *groupsModel) leftPaneWidth() int {
+	leftWidth := m.width * 35 / 100
+	if leftWidth < 24 {
+		leftWidth = 24
+	}
+	if leftWidth > m.width-30 {
+		leftWidth = m.width - 30
+	}
+	return leftWidth
 }
 
 func (m *groupsModel) renderSplit(header string) string {
@@ -66,13 +83,7 @@ func (m *groupsModel) renderSplit(header string) string {
 		}
 		return m.renderLeft(width, availableHeight)
 	}
-	leftWidth := width * 35 / 100
-	if leftWidth < 24 {
-		leftWidth = 24
-	}
-	if leftWidth > width-30 {
-		leftWidth = width - 30
-	}
+	leftWidth := m.leftPaneWidth()
 	rightWidth := width - leftWidth - 2
 	if rightWidth < 20 {
 		rightWidth = 20
@@ -122,8 +133,10 @@ func (m *groupsModel) renderLeft(width, height int) string {
 			nameStyle = lipgloss.NewStyle().Bold(true)
 		}
 		latency := ""
+		latencyStyle := stMuted
 		if delay, ok := m.delay[row.name]; ok && delay > 0 {
 			latency = "  " + itoaMs(delay)
+			latencyStyle = delayStyle(delay)
 		}
 		typeText := "[" + termtext.Truncate(shortType(row.typ), width) + "] "
 		nameWidth := width - termtext.Width(cursor) - termtext.Width(typeText) -
@@ -135,7 +148,7 @@ func (m *groupsModel) renderLeft(width, height int) string {
 			segment(nameStyle, name),
 			segment(stMuted, " → "),
 			segment(stOK, termtext.Truncate(row.now, width)),
-			segment(stMuted, latency),
+			segment(latencyStyle, latency),
 		) + "\n")
 	}
 	return output.String()
@@ -204,7 +217,7 @@ func (m *groupsModel) renderRight(width, height int) string {
 			if delay <= 0 {
 				latency, latencyStyle = "timeout", stErr
 			} else {
-				latency, latencyStyle = itoaMs(delay), stMuted
+				latency, latencyStyle = itoaMs(delay), delayStyle(delay)
 			}
 		}
 		output.WriteString(renderTextLine(width,

@@ -34,3 +34,18 @@ var (
 	stPane  = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colBorder).Padding(0, 1)
 	stPaneA = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colBorderHi).Padding(0, 1)
 )
+
+func delayStyle(delay int) lipgloss.Style {
+	switch {
+	case delay < 0:
+		return stErr
+	case delay == 0:
+		return stMuted
+	case delay < 150:
+		return stOK
+	case delay < 400:
+		return stWarn
+	default:
+		return stErr
+	}
+}

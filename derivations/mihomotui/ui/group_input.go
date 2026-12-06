@@ -32,8 +32,85 @@ func (m *groupsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 			m.normalizeCursors()
 		}
 		return nil, "", false
+	case tea.MouseWheelMsg:
+		return m.handleMouseWheel(result)
+	case tea.MouseClickMsg:
+		return m.handleMouseClick(result)
 	case tea.KeyPressMsg:
 		return m.handleKey(result)
+	}
+	return nil, "", false
+}
+
+func (m *groupsModel) paneAtX(x int) pane {
+	if m.width < 46 {
+		return m.focus
+	}
+	lw := m.leftPaneWidth()
+	// Outer frame border + padding takes 2 columns on the left.
+	if x < lw+2 {
+		return paneLeft
+	}
+	return paneRight
+}
+
+func (m *groupsModel) handleMouseWheel(ev tea.MouseWheelMsg) (tea.Cmd, string, bool) {
+	target := m.paneAtX(ev.X)
+	if target == paneLeft {
+		rows := m.visibleRows()
+		switch ev.Button {
+		case tea.MouseWheelUp:
+			if m.leftCursor > 0 {
+				m.leftCursor--
+			}
+		case tea.MouseWheelDown:
+			if m.leftCursor+1 < len(rows) {
+				m.leftCursor++
+			}
+		}
+	} else {
+		nodes := m.visibleNodes()
+		switch ev.Button {
+		case tea.MouseWheelUp:
+			if m.rightCursor > 0 {
+				m.rightCursor--
+			}
+		case tea.MouseWheelDown:
+			if m.rightCursor+1 < len(nodes) {
+				m.rightCursor++
+			}
+		}
+	}
+	m.normalizeCursors()
+	return nil, "", false
+}
+
+func (m *groupsModel) handleMouseClick(ev tea.MouseClickMsg) (tea.Cmd, string, bool) {
+	if ev.Button != tea.MouseLeft {
+		return nil, "", false
+	}
+	target := m.paneAtX(ev.X)
+	if target == paneLeft {
+		rows := m.visibleRows()
+		m.focus = paneLeft
+		// tab=0, frame border=1, header=2, pane border=3, rows start at y=4.
+		idx := m.leftScroll + (ev.Y - 4)
+		if idx >= 0 && idx < len(rows) {
+			m.leftCursor = idx
+			m.normalizeCursors()
+		}
+		return nil, "", false
+	}
+	nodes := m.visibleNodes()
+	if len(nodes) == 0 {
+		return nil, "", false
+	}
+	m.focus = paneRight
+	// tab=0, frame border=1, header=2, pane border=3, right title=4, blank=5, nodes start at y=6.
+	idx := m.rightScroll + (ev.Y - 6)
+	if idx >= 0 && idx < len(nodes) {
+		m.rightCursor = idx
+		m.normalizeCursors()
 	}
 	return nil, "", false
 }
@@ -55,11 +132,30 @@ func (m *groupsModel) handleKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
 		}
 		return nil, "", false
 	case "esc":
+		if m.search != "" {
+			m.search = ""
+			m.normalizeCursors()
+			return nil, "search cleared", false
+		}
 		return nil, "", false
 	case "/":
 		m.searching = true
 		m.search = ""
 		return nil, "search:", false
+	case "s":
+		m.sortByDelay = !m.sortByDelay
+		m.normalizeCursors()
+		if m.sortByDelay {
+			return nil, "nodes sorted by delay", false
+		}
+		return nil, "nodes in original order", false
+	case "f":
+		m.hideTimeout = !m.hideTimeout
+		m.normalizeCursors()
+		if m.hideTimeout {
+			return nil, "hiding timed-out nodes", false
+		}
+		return nil, "showing all nodes", false
 	case "g":
 		m.showGlobal = !m.showGlobal
 		m.normalizeCursors()

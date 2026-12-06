@@ -42,11 +42,13 @@ type groupsModel struct {
 	width             int
 	height            int
 
-	cfg        *api.Config
-	showGlobal bool
-	showHidden bool
-	searching  bool
-	search     string
+	cfg         *api.Config
+	showGlobal  bool
+	showHidden  bool
+	sortByDelay bool
+	hideTimeout bool
+	searching   bool
+	search      string
 }
 
 func newGroupsModel(ctx context.Context, cli *api.Client) *groupsModel {
@@ -169,17 +171,42 @@ func (m *groupsModel) visibleNodes() []string {
 	if group == nil {
 		return nil
 	}
-	if m.focus != paneRight || m.search == "" {
+	query := ""
+	if m.focus == paneRight && m.search != "" {
+		query = strings.ToLower(m.search)
+	}
+	if query == "" && !m.hideTimeout && !m.sortByDelay {
 		return group.All
 	}
-	query := strings.ToLower(m.search)
 	nodes := make([]string, 0, len(group.All))
 	for _, node := range group.All {
-		if strings.Contains(strings.ToLower(node), query) {
-			nodes = append(nodes, node)
+		if query != "" && !strings.Contains(strings.ToLower(node), query) {
+			continue
 		}
+		if m.hideTimeout {
+			if delay, ok := m.delay[node]; ok && delay <= 0 {
+				continue
+			}
+		}
+		nodes = append(nodes, node)
+	}
+	if m.sortByDelay {
+		sort.SliceStable(nodes, func(i, j int) bool {
+			return delaySortRank(m.delay[nodes[i]]) < delaySortRank(m.delay[nodes[j]])
+		})
 	}
 	return nodes
+}
+
+func delaySortRank(delay int) int {
+	switch {
+	case delay > 0:
+		return delay
+	case delay == 0:
+		return 1 << 29
+	default:
+		return 1 << 30
+	}
 }
 
 func (m *groupsModel) selectableGroup(name string) bool {

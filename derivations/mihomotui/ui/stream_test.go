@@ -395,6 +395,10 @@ func TestConnectionsMemorySniffHostCloseAndLogLevel(t *testing.T) {
 	_, cmd := app.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
 	app.Update(cmd())
 	_, cmd = app.Update(tea.KeyPressMsg{Code: 'X', Text: "X"})
+	if cmd != nil {
+		t.Fatal("first X closed all connections without confirmation")
+	}
+	_, cmd = app.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
 	app.Update(cmd())
 	if len(closed) != 2 || closed[0] != "/connections/c1" || closed[1] != "/connections" {
 		t.Fatalf("closed paths = %v, want [/connections/c1 /connections]", closed)

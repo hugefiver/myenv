@@ -28,6 +28,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.groups.width, a.groups.height = bw, bh
 		a.proxies.width, a.proxies.height = bw, bh
 		a.conns.width, a.conns.height = bw, bh
+		a.rules.width, a.rules.height = bw, bh
 		a.logs.width, a.logs.height = bw, bh
 		a.traffic.width, a.traffic.height = bw, bh
 		a.profiles.width, a.profiles.height = bw, bh
@@ -40,17 +41,41 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.dispatchActive(v)
 	case tea.PasteMsg:
 		return a, a.dispatchActive(v)
+	case tea.MouseClickMsg:
+		if v.Button == tea.MouseLeft && v.Y == 0 && !a.activeModal() {
+			if target, ok := tabAtX(v.X); ok {
+				return a, a.switchTab(target)
+			}
+		}
+		return a, a.dispatchActive(v)
 	case tea.MouseMsg:
 		return a, a.dispatchActive(v)
 	}
 	return a, a.dispatchOwned(msg)
 }
 
-func (a *App) handleGlobalKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
-	if a.active == tabGroups && a.groups.searching {
-		return nil, false
+func (a *App) activeModal() bool {
+	switch a.active {
+	case tabGroups:
+		return a.groups.searching
+	case tabProxies:
+		return a.proxies.searching
+	case tabConns:
+		return a.conns.searching || a.conns.confirmCloseAll
+	case tabRules:
+		return a.rules.modalActive()
+	case tabLogs:
+		return a.logs.searching
+	case tabProfiles:
+		return a.profiles.modalActive()
+	case tabConfig:
+		return a.config.modalActive()
 	}
-	if a.active == tabProfiles && a.profiles.importing {
+	return false
+}
+
+func (a *App) handleGlobalKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
+	if a.activeModal() {
 		return nil, false
 	}
 	switch k.String() {
@@ -65,12 +90,14 @@ func (a *App) handleGlobalKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 	case "3":
 		return a.switchTab(tabConns), true
 	case "4":
-		return a.switchTab(tabLogs), true
+		return a.switchTab(tabRules), true
 	case "5":
-		return a.switchTab(tabTraffic), true
+		return a.switchTab(tabLogs), true
 	case "6":
-		return a.switchTab(tabProfiles), true
+		return a.switchTab(tabTraffic), true
 	case "7":
+		return a.switchTab(tabProfiles), true
+	case "8":
 		return a.switchTab(tabConfig), true
 	case "shift+tab":
 		return a.switchTab((a.active + tabCount - 1) % tabCount), true
@@ -95,6 +122,8 @@ func (a *App) dispatchActive(msg tea.Msg) tea.Cmd {
 		cmd, status, isErr = a.proxies.Update(msg)
 	case tabConns:
 		cmd, status, isErr = a.conns.Update(msg)
+	case tabRules:
+		cmd, status, isErr = a.rules.Update(msg)
 	case tabLogs:
 		cmd, status, isErr = a.logs.Update(msg)
 	case tabTraffic:
@@ -113,11 +142,25 @@ func (a *App) dispatchOwned(msg tea.Msg) tea.Cmd {
 	var status string
 	var isErr bool
 	switch v := msg.(type) {
+	case versionLoadedMsg:
+		if v.Err == nil && v.Version != nil {
+			a.version = v.Version
+			a.config.setVersion(v.Version)
+		}
+		return nil
 	case groupsLoadedMsg, selectedMsg, unfixedMsg, groupDelayMsg, groupNodeDelayMsg:
 		cmd, status, isErr = a.groups.Update(v)
 	case proxiesAllMsg, proxyDelayMsg, providerUpdatedMsg:
 		cmd, status, isErr = a.proxies.Update(v)
-	case profileResultMsg:
+	case rulesLoadedMsg, ruleProviderUpdatedMsg:
+		cmd, status, isErr = a.rules.Update(v)
+	case dnsQueryMsg:
+		if a.rules.dns.requests.IsCurrent(v.RequestID, "dns") {
+			cmd, status, isErr = a.rules.Update(v)
+		} else {
+			cmd, status, isErr = a.config.Update(v)
+		}
+	case profileResultMsg, profileEditedMsg:
 		cmd, status, isErr = a.profiles.Update(v)
 	case configLoadedMsg:
 		current := a.config.loadRequests.IsCurrent(v.RequestID, v.Target)
@@ -138,7 +181,7 @@ func (a *App) dispatchOwned(msg tea.Msg) tea.Cmd {
 		cmd, status, isErr = a.conns.Update(v)
 	case logEntryMsg:
 		cmd, status, isErr = a.logs.Update(v)
-	case trafficMsg:
+	case trafficMsg, memoryMsg:
 		cmd, status, isErr = a.traffic.Update(v)
 	default:
 		return nil

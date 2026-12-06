@@ -53,11 +53,15 @@ func TestViewsSanitizeDynamicTextAndFitTerminalWidth(t *testing.T) {
 		CreatedAt: time.Unix(0, 0),
 		UpdatedAt: time.Unix(0, 0),
 	}}
+	app.rules.ingest(
+		[]api.Rule{{Type: "DOMAIN\x1b]0;RULETYPE-OSC\x07", Payload: "example.com\x1bPRULE-DCS\x1b\\", Proxy: node}},
+		map[string]api.RuleProvider{"p1": {Name: "p1\x1b]0;RPROV-OSC\x07", Behavior: "domain", VehicleType: "HTTP", RuleCount: 42}},
+	)
 	app.config.cfg = &api.Config{Mode: configMode, LogLevel: "info\x1b]0;LEVEL-OSC\x07", Tun: api.Tun{Stack: "system\x1bPSTACK-DCS\x1b\\"}}
 	app.groups.setConfig(app.config.cfg)
 	app.setStatus("状态\x1b]52;c;STATUS-OSC\x07 error\x1bPERROR-DCS\x1b\\", true)
 
-	for _, active := range []tab{tabGroups, tabProxies, tabConns, tabLogs, tabTraffic, tabProfiles, tabConfig} {
+	for _, active := range []tab{tabGroups, tabProxies, tabConns, tabRules, tabLogs, tabTraffic, tabProfiles, tabConfig} {
 		app.active = active
 		assertSafeRenderedView(t, app.View().Content, app.width)
 	}
@@ -66,7 +70,7 @@ func TestViewsSanitizeDynamicTextAndFitTerminalWidth(t *testing.T) {
 func TestViewsDoNotPanicAtNarrowOrNegativeWidths(t *testing.T) {
 	app := newAppForTest(t, nil)
 	for _, width := range []int{1, -1} {
-		for _, active := range []tab{tabGroups, tabProxies, tabConns, tabLogs, tabTraffic, tabProfiles, tabConfig} {
+		for _, active := range []tab{tabGroups, tabProxies, tabConns, tabRules, tabLogs, tabTraffic, tabProfiles, tabConfig} {
 			app.width, app.height, app.active = width, 1, active
 			func() {
 				defer func() {

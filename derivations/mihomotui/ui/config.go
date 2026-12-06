@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
+	"mihomotui/internal/termtext"
 )
 
 type configLoadedMsg struct {
@@ -30,6 +31,8 @@ type configModel struct {
 	loadRequests     requestTracker
 	mutationRequests requestTracker
 	cfg              *api.Config
+	version          *api.VersionInfo
+	dns              dnsQueryState
 	width            int
 	height           int
 }
@@ -37,7 +40,22 @@ type configModel struct {
 const configLoadTarget = "config"
 
 func newConfigModel(ctx context.Context, cli *api.Client) *configModel {
-	return &configModel{ctx: ctx, cli: cli}
+	return &configModel{ctx: ctx, cli: cli, dns: newDNSQueryState()}
+}
+
+func (m *configModel) setVersion(v *api.VersionInfo) {
+	m.version = v
+}
+
+func (m *configModel) helpMode() string {
+	if m.dns.open {
+		return "dns"
+	}
+	return ""
+}
+
+func (m *configModel) modalActive() bool {
+	return m.dns.open
 }
 
 func (m *configModel) load() tea.Cmd {
@@ -77,6 +95,17 @@ func nextMode(m string) string {
 	}
 }
 
+func nextTunStack(stack string) string {
+	switch strings.ToLower(stack) {
+	case "mixed":
+		return "system"
+	case "system":
+		return "gvisor"
+	default:
+		return "mixed"
+	}
+}
+
 func (m *configModel) toggleTun() tea.Cmd {
 	if m.cfg == nil {
 		return m.load()
@@ -90,6 +119,16 @@ func (m *configModel) toggleTun() tea.Cmd {
 		err := cli.SetTun(ctx, next)
 		return configChangedMsg{RequestID: id, Target: "tun", What: "tun=" + boolStr(next), Err: err}
 	}
+}
+
+func (m *configModel) cycleTunStack() tea.Cmd {
+	if m.cfg == nil {
+		return m.load()
+	}
+	next := nextTunStack(m.cfg.Tun.Stack)
+	return m.toggleBool("tun-stack", "tun.stack="+next, func(ctx context.Context, cli *api.Client) error {
+		return cli.SetTunStack(ctx, next)
+	})
 }
 
 func (m *configModel) toggleBool(target, what string, apply func(context.Context, *api.Client) error) tea.Cmd {
@@ -168,12 +207,31 @@ func (m *configModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 			return nil, v.What + " failed: " + v.Err.Error(), true
 		}
 		return m.load(), v.What + " ok", false
+	case dnsQueryMsg:
+		status, isErr := m.dns.handleResult(v)
+		return nil, status, isErr
+	case tea.PasteMsg:
+		m.dns.handlePaste(v)
+		return nil, "", false
 	case tea.KeyPressMsg:
+		if m.dns.open {
+			return m.dns.handleKey(m.ctx, m.cli, v)
+		}
 		switch v.String() {
 		case "m":
 			return m.cycleMode(), "switching mode", false
 		case "t":
 			return m.toggleTun(), "toggling tun", false
+		case "k":
+			return m.cycleTunStack(), "switching tun stack", false
+		case "u":
+			if m.cfg == nil {
+				return m.load(), "refreshing config", false
+			}
+			next := !m.cfg.UnifiedDelay
+			return m.toggleBool("unified-delay", "unified-delay="+boolStr(next), func(ctx context.Context, cli *api.Client) error {
+				return cli.SetUnifiedDelay(ctx, next)
+			}), "toggling unified-delay", false
 		case "i":
 			if m.cfg == nil {
 				return m.load(), "refreshing config", false
@@ -216,6 +274,9 @@ func (m *configModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 			return m.runAction("dns", "flush dns", 2, func(ctx context.Context, cli *api.Client) error {
 				return cli.FlushDNS(ctx)
 			}), "flushing dns cache", false
+		case "D":
+			m.dns.startOpen()
+			return nil, "dns query: enter domain", false
 		case "g":
 			return m.runAction("geo", "update geo", 20, func(ctx context.Context, cli *api.Client) error {
 				return cli.UpdateGeo(ctx)
@@ -228,8 +289,19 @@ func (m *configModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 }
 
 func (m *configModel) View() string {
+	if m.dns.open {
+		return m.dns.render(m.width)
+	}
 	var b strings.Builder
-	b.WriteString(renderTextLine(m.width, segment(stTitle, "Config")) + "\n\n")
+	title := []textSegment{segment(stTitle, "Config")}
+	if m.version != nil && m.version.Version != "" {
+		ver := termtext.SingleLine(m.version.Version)
+		if m.version.Meta {
+			ver = "mihomo " + ver
+		}
+		title = append(title, segment(stCyan, "  "+ver))
+	}
+	b.WriteString(renderTextLine(m.width, title...) + "\n\n")
 	if m.cfg == nil {
 		b.WriteString(renderTextLine(m.width, segment(stMuted, "loading...")))
 		return b.String()
@@ -241,7 +313,7 @@ func (m *configModel) View() string {
 	) + "\n")
 	tun := []textSegment{segment(stBase, "tun            "), segment(stOK, boolStr(m.cfg.Tun.Enable))}
 	if m.cfg.Tun.Stack != "" {
-		tun = append(tun, segment(stMuted, " stack="+m.cfg.Tun.Stack))
+		tun = append(tun, segment(stMuted, " stack="), segment(stCyan, m.cfg.Tun.Stack))
 	}
 	if m.cfg.Tun.Device != "" {
 		tun = append(tun, segment(stMuted, " dev="+m.cfg.Tun.Device))
@@ -249,7 +321,7 @@ func (m *configModel) View() string {
 	if m.cfg.Tun.AutoRedirect {
 		tun = append(tun, segment(stMuted, " auto-redirect"))
 	}
-	tun = append(tun, segment(stMuted, "   (t to toggle)"))
+	tun = append(tun, segment(stMuted, "   (t toggle, k stack)"))
 	b.WriteString(renderTextLine(m.width, tun...) + "\n")
 	b.WriteString(renderTextLine(m.width,
 		segment(stBase, "log-level      "),
@@ -282,20 +354,22 @@ func (m *configModel) View() string {
 		segment(stPlain, boolStr(m.cfg.TCPConcurrent)),
 		segment(stMuted, "   (c to toggle)"),
 	) + "\n")
-	if m.cfg.FindProcessMode != "" || m.cfg.UnifiedDelay || m.cfg.GeodataMode {
+	b.WriteString(renderTextLine(m.width,
+		segment(stBase, "unified-delay  "),
+		segment(stPlain, boolStr(m.cfg.UnifiedDelay)),
+		segment(stMuted, "   (u to toggle)"),
+	) + "\n")
+	if m.cfg.FindProcessMode != "" || m.cfg.GeodataMode {
 		extra := []textSegment{segment(stBase, "kernel         ")}
 		if m.cfg.FindProcessMode != "" {
 			extra = append(extra, segment(stMuted, "find-process="+m.cfg.FindProcessMode+"  "))
-		}
-		if m.cfg.UnifiedDelay {
-			extra = append(extra, segment(stMuted, "unified-delay=on  "))
 		}
 		if m.cfg.GeodataMode {
 			extra = append(extra, segment(stMuted, "geodata=on"))
 		}
 		b.WriteString(renderTextLine(m.width, extra...) + "\n")
 	}
-	b.WriteString("\n" + renderTextLine(m.width, segment(stMuted, "[f] flush fakeip  [d] flush dns  [g] update geo  [r] refresh config")))
+	b.WriteString("\n" + renderTextLine(m.width, segment(stMuted, "[f] flush fakeip  [d] flush dns  [D] dns query  [g] update geo  [r] refresh config")))
 	return b.String()
 }
 

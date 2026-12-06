@@ -34,6 +34,7 @@ const (
 	streamConnections streamClass = iota + 1
 	streamLogs
 	streamTraffic
+	streamMemory
 )
 
 type busMsg struct {
@@ -46,6 +47,7 @@ type messageBus struct {
 	connections chan tea.Msg
 	logs        chan tea.Msg
 	traffic     chan tea.Msg
+	memory      chan tea.Msg
 
 	mu      sync.Mutex
 	current map[streamClass]requestID
@@ -58,10 +60,12 @@ func newMessageBus() *messageBus {
 		connections: make(chan tea.Msg, 1),
 		logs:        make(chan tea.Msg, 256),
 		traffic:     make(chan tea.Msg, 1),
+		memory:      make(chan tea.Msg, 1),
 		current: map[streamClass]requestID{
 			streamConnections: 0,
 			streamLogs:        0,
 			streamTraffic:     0,
+			streamMemory:      0,
 		},
 	}
 }
@@ -74,6 +78,8 @@ func (b *messageBus) queue(class streamClass) chan tea.Msg {
 		return b.logs
 	case streamTraffic:
 		return b.traffic
+	case streamMemory:
+		return b.memory
 	default:
 		return nil
 	}
@@ -163,6 +169,11 @@ func (b *messageBus) Wait(ctx context.Context) tea.Msg {
 		}
 		return busMsg{Inner: msg, LogDrops: b.dropped.Swap(0)}
 	case msg := <-b.traffic:
+		if ctx.Err() != nil {
+			return nil
+		}
+		return busMsg{Inner: msg, LogDrops: b.dropped.Swap(0)}
+	case msg := <-b.memory:
 		if ctx.Err() != nil {
 			return nil
 		}
