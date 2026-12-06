@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
@@ -87,17 +87,22 @@ func (m *profilesModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 	switch value := msg.(type) {
 	case profileResultMsg:
 		return m.handleProfileResult(value)
-	case tea.KeyMsg:
+	case tea.PasteMsg:
+		if m.importing {
+			m.input += value.Content
+		}
+		return nil, "", false
+	case tea.KeyPressMsg:
 		return m.handleKey(value)
 	}
 	return nil, "", false
 }
 
-func (m *profilesModel) handleKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
+func (m *profilesModel) handleKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
 	if m.importing {
 		return m.handleImportKey(key)
 	}
-	switch key.Type {
+	switch key.Code {
 	case tea.KeyUp:
 		m.cursor = normalizedCursor(m.cursor-1, len(m.entries))
 	case tea.KeyDown:
@@ -108,11 +113,8 @@ func (m *profilesModel) handleKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
 		m.cursor = normalizedCursor(len(m.entries)-1, len(m.entries))
 	case tea.KeyEnter:
 		return m.applyProfile(m.cursor)
-	case tea.KeyRunes:
-		if key.Paste {
-			return nil, "", false
-		}
-		switch string(key.Runes) {
+	default:
+		switch key.Text {
 		case "k":
 			m.cursor = normalizedCursor(m.cursor-1, len(m.entries))
 		case "j":
@@ -130,8 +132,8 @@ func (m *profilesModel) handleKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
 	return nil, "", false
 }
 
-func (m *profilesModel) handleImportKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
-	switch key.Type {
+func (m *profilesModel) handleImportKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
+	switch key.Code {
 	case tea.KeyEsc:
 		m.importing = false
 		m.input = ""
@@ -149,7 +151,7 @@ func (m *profilesModel) handleImportKey(key tea.KeyMsg) (tea.Cmd, string, bool) 
 		return cmd, status, isErr
 	case tea.KeyBackspace:
 		m.input = removeLastRune(m.input)
-	case tea.KeyRunes:
+	default:
 		m.input = appendKeyRunes(m.input, key)
 	}
 	return nil, "", false

@@ -1002,6 +1002,92 @@ func TestErrorBodiesAreBounded(t *testing.T) {
 	}
 }
 
+func TestMihomoKernelEndpoints(t *testing.T) {
+	var calls []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.RequestURI())
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/providers/proxies":
+			_, _ = w.Write([]byte(`{"providers":{"sub":{"name":"sub","type":"Proxy","vehicleType":"HTTP","testUrl":"https://cp.cloudflare.com","expectedStatus":"204","proxies":[{"name":"hk-1","type":"AnyTLS","provider-name":"sub"}]}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/providers/proxies/sub/hk-1/healthcheck":
+			_, _ = w.Write([]byte(`{"delay":33}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/providers/proxies/sub":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/providers/proxies/sub/healthcheck":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && r.URL.Path == "/proxies/Auto":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/group/Auto/delay":
+			_, _ = w.Write([]byte(`{"hk-1":33}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/connections/conn-1":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && r.URL.Path == "/connections":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/version":
+			_, _ = w.Write([]byte(`{"meta":true,"version":"v1.19.34"}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/configs":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && (r.URL.Path == "/cache/fakeip/flush" || r.URL.Path == "/cache/dns/flush" || r.URL.Path == "/configs/geo"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	c := newClientForURL(t, server.URL)
+	ctx := context.Background()
+
+	providers, err := c.ProxyProviders(ctx)
+	if err != nil || len(providers) != 1 || len(providers["sub"].Proxies) != 1 || providers["sub"].Proxies[0].ProviderName != "sub" {
+		t.Fatalf("ProxyProviders() = %#v, err = %v", providers, err)
+	}
+	if delay, err := c.ProviderProxyDelay(ctx, "sub", "hk-1", "https://cp.cloudflare.com", "204", 3000); err != nil || delay != 33 {
+		t.Fatalf("ProviderProxyDelay() = %d, %v; want 33", delay, err)
+	}
+	if err := c.UpdateProxyProvider(ctx, "sub"); err != nil {
+		t.Fatalf("UpdateProxyProvider() error = %v", err)
+	}
+	if err := c.HealthCheckProxyProvider(ctx, "sub"); err != nil {
+		t.Fatalf("HealthCheckProxyProvider() error = %v", err)
+	}
+	if err := c.UnfixProxy(ctx, "Auto"); err != nil {
+		t.Fatalf("UnfixProxy() error = %v", err)
+	}
+	if delays, err := c.GroupDelayWithOptions(ctx, "Auto", "https://cp.cloudflare.com", "200-399", 4000); err != nil || delays["hk-1"] != 33 {
+		t.Fatalf("GroupDelayWithOptions() = %#v, %v", delays, err)
+	}
+	if err := c.CloseConnection(ctx, "conn-1"); err != nil {
+		t.Fatalf("CloseConnection() error = %v", err)
+	}
+	if err := c.CloseAllConnections(ctx); err != nil {
+		t.Fatalf("CloseAllConnections() error = %v", err)
+	}
+	if ver, err := c.Version(ctx); err != nil || !ver.Meta || ver.Version != "v1.19.34" {
+		t.Fatalf("Version() = %#v, %v", ver, err)
+	}
+	for _, fn := range []func() error{
+		func() error { return c.SetIPv6(ctx, true) },
+		func() error { return c.SetAllowLan(ctx, true) },
+		func() error { return c.SetSniffing(ctx, true) },
+		func() error { return c.SetTCPConcurrent(ctx, true) },
+		func() error { return c.SetLogLevel(ctx, "debug") },
+		func() error { return c.FlushFakeIP(ctx) },
+		func() error { return c.FlushDNS(ctx) },
+		func() error { return c.UpdateGeo(ctx) },
+	} {
+		if err := fn(); err != nil {
+			t.Fatalf("runtime control error = %v", err)
+		}
+	}
+	if !strings.Contains(strings.Join(calls, "\n"), "expected=204") || !strings.Contains(strings.Join(calls, "\n"), "expected=200-399") {
+		t.Fatalf("expected query param missing from calls: %v", calls)
+	}
+	if _, err := c.ProxyDelay(ctx, "missing", 1000); !IsStatusCode(err, http.StatusNotFound) {
+		t.Fatalf("IsStatusCode(404) = false for err %v", err)
+	}
+}
+
 func ExampleClient_Warning() {
 	c, _ := New("http://controller.test", "secret")
 	fmt.Println(c.Warning())

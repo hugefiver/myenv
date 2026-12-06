@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"mihomotui/api"
+	"mihomotui/internal/termtext"
 )
 
 func TestTrafficUsesRatesAndReportedTotals(t *testing.T) {
@@ -21,7 +22,7 @@ func TestTrafficUsesRatesAndReportedTotals(t *testing.T) {
 	if model.totalUp != sample.UpTotal || model.totalDn != sample.DownTotal {
 		t.Fatalf("session totals = up %d down %d, want up %d down %d", model.totalUp, model.totalDn, sample.UpTotal, sample.DownTotal)
 	}
-	view := model.View()
+	view := termtext.Multiline(model.View())
 	if !strings.Contains(view, "Upload   "+humanBytes(sample.Up)+"/s") || !strings.Contains(view, "session ↑"+humanBytes(sample.UpTotal)+"  ↓"+humanBytes(sample.DownTotal)) {
 		t.Fatalf("View() does not distinguish rates from totals: %q", view)
 	}

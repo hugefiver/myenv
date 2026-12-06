@@ -3,7 +3,7 @@ package ui
 import (
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
 	"mihomotui/internal/termtext"
 )
@@ -47,6 +47,9 @@ func (m *groupsModel) renderHeader() string {
 	}
 	if m.hideGlobal() {
 		parts = append(parts, segment(stMuted, "   (GLOBAL hidden, g to show)"))
+	}
+	if !m.showHidden && m.hasHiddenGroups() {
+		parts = append(parts, segment(stMuted, "   (hidden groups, H to show)"))
 	}
 	return renderTextLine(m.width, parts...)
 }
@@ -145,11 +148,15 @@ func (m *groupsModel) renderRight(width, height int) string {
 		return stMuted.Render("no group selected")
 	}
 	nodes := m.visibleNodes()
-	header := renderTextLine(width,
+	headerParts := []textSegment{
 		segment(stTitle, group.Name),
 		segment(stMuted, "  ["+termtext.Truncate(group.Type, width)+"]  current → "),
 		segment(stOK, group.Now),
-	)
+	}
+	if group.Fixed != "" {
+		headerParts = append(headerParts, segment(stWarn, "  (fixed, u unfix)"))
+	}
+	header := renderTextLine(width, headerParts...)
 	bodyHeight := height - 2
 	if bodyHeight < 1 {
 		bodyHeight = 1

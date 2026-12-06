@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
@@ -17,6 +17,13 @@ type connsSnapMsg struct {
 	snap       api.ConnectionsSnapshot
 	err        error
 	end        bool
+}
+
+type connClosedMsg struct {
+	RequestID requestID
+	Target    string
+	What      string
+	Err       error
 }
 
 type connRow struct {
@@ -32,23 +39,25 @@ type connRow struct {
 }
 
 type connsModel struct {
-	ctx        context.Context
-	cli        *api.Client
-	bus        *messageBus
-	rows       []connRow
-	prev       map[string]connRow
-	prevTime   time.Time
-	cancel     context.CancelFunc
-	generation requestID
-	send       func(tea.Msg)
-	errText    string
-	cursor     int
-	scroll     int
-	follow     bool
-	upTotal    int64
-	dnTotal    int64
-	width      int
-	height     int
+	ctx           context.Context
+	cli           *api.Client
+	bus           *messageBus
+	closeRequests requestTracker
+	rows          []connRow
+	prev          map[string]connRow
+	prevTime      time.Time
+	cancel        context.CancelFunc
+	generation    requestID
+	send          func(tea.Msg)
+	errText       string
+	cursor        int
+	scroll        int
+	follow        bool
+	upTotal       int64
+	dnTotal       int64
+	memory        uint64
+	width         int
+	height        int
 }
 
 func newConnsModel(ctx context.Context, cli *api.Client, bus *messageBus) *connsModel {
@@ -93,10 +102,14 @@ func (m *connsModel) ingest(s api.ConnectionsSnapshot) {
 	}
 	m.upTotal = s.UploadTotal
 	m.dnTotal = s.DownloadTotal
+	m.memory = s.Memory
 	rows := make([]connRow, 0, len(s.Connections))
 	next := make(map[string]connRow, len(s.Connections))
 	for _, c := range s.Connections {
 		host := termtext.SingleLine(c.Metadata.Host)
+		if host == "" {
+			host = termtext.SingleLine(c.Metadata.SniffHost)
+		}
 		if host == "" {
 			host = termtext.SingleLine(c.Metadata.DestinationIP)
 		}
@@ -153,10 +166,39 @@ func (m *connsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 		if m.follow && len(m.rows) > 0 {
 			m.cursor = len(m.rows) - 1
 		}
-	case tea.KeyMsg:
+	case connClosedMsg:
+		if !m.closeRequests.IsCurrent(v.RequestID, v.Target) {
+			return nil, "", false
+		}
+		if v.Err != nil {
+			return nil, v.What + " failed: " + v.Err.Error(), true
+		}
+		return nil, v.What, false
+	case tea.KeyPressMsg:
 		switch v.String() {
 		case "r":
 			return m.start(m.send), "connections retrying", false
+		case "x":
+			if m.cursor >= 0 && m.cursor < len(m.rows) {
+				row := m.rows[m.cursor]
+				id := m.closeRequests.Begin(row.id)
+				cli := m.cli
+				return func() tea.Msg {
+					ctx, cancel := context.WithTimeout(m.ctx, reqTimeout)
+					defer cancel()
+					err := cli.CloseConnection(ctx, row.id)
+					return connClosedMsg{RequestID: id, Target: row.id, What: "closed " + row.target, Err: err}
+				}, "closing " + row.target, false
+			}
+		case "X":
+			id := m.closeRequests.Begin("all")
+			cli := m.cli
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(m.ctx, reqTimeout)
+				defer cancel()
+				err := cli.CloseAllConnections(ctx)
+				return connClosedMsg{RequestID: id, Target: "all", What: "closed all connections", Err: err}
+			}, "closing all connections", false
 		case "up", "k":
 			if m.cursor > 0 {
 				m.cursor--
@@ -190,9 +232,15 @@ func (m *connsModel) View() string {
 	}
 	title := []textSegment{
 		segment(stTitle, "Connections"),
-		segment(stMuted, "  total ↑"+humanBytes(m.upTotal)+" ↓"+humanBytes(m.dnTotal)+"  follow="+follow),
-		segment(stMuted, "  r=retry"),
+		segment(stMuted, "  total ↑"+humanBytes(m.upTotal)+" ↓"+humanBytes(m.dnTotal)),
 	}
+	if m.memory > 0 {
+		title = append(title, segment(stMuted, "  mem="+humanBytes(int64(m.memory))))
+	}
+	title = append(title,
+		segment(stMuted, "  follow="+follow),
+		segment(stMuted, "  x=close X=all r=retry"),
+	)
 	if m.errText != "" {
 		title = append(title, segment(stErr, "  error="+m.errText))
 	}

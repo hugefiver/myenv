@@ -1,6 +1,6 @@
 package ui
 
-import tea "github.com/charmbracelet/bubbletea"
+import tea "charm.land/bubbletea/v2"
 
 func (m *groupsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 	switch result := msg.(type) {
@@ -8,6 +8,8 @@ func (m *groupsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 		return m.handleGroupsLoaded(result)
 	case selectedMsg:
 		return m.handleSelected(result)
+	case unfixedMsg:
+		return m.handleUnfixed(result)
 	case groupDelayMsg:
 		return m.handleGroupDelay(result)
 	case groupNodeDelayMsg:
@@ -24,13 +26,19 @@ func (m *groupsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 		}
 		m.delay[result.Node] = result.Delay
 		return nil, "node tested", false
-	case tea.KeyMsg:
+	case tea.PasteMsg:
+		if m.searching {
+			m.search += result.Content
+			m.normalizeCursors()
+		}
+		return nil, "", false
+	case tea.KeyPressMsg:
 		return m.handleKey(result)
 	}
 	return nil, "", false
 }
 
-func (m *groupsModel) handleKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
+func (m *groupsModel) handleKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
 	m.normalizeCursors()
 	if m.searching {
 		return m.handleSearchKey(key)
@@ -56,6 +64,10 @@ func (m *groupsModel) handleKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
 		m.showGlobal = !m.showGlobal
 		m.normalizeCursors()
 		return nil, "", false
+	case "H":
+		m.showHidden = !m.showHidden
+		m.normalizeCursors()
+		return nil, "", false
 	case "r":
 		return m.load(), "refreshing", false
 	}
@@ -65,8 +77,8 @@ func (m *groupsModel) handleKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
 	return m.handleRightKey(key)
 }
 
-func (m *groupsModel) handleSearchKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
-	switch key.Type {
+func (m *groupsModel) handleSearchKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
+	switch key.Code {
 	case tea.KeyEsc:
 		m.searching = false
 		m.search = ""
@@ -81,7 +93,7 @@ func (m *groupsModel) handleSearchKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
 	return nil, "", false
 }
 
-func (m *groupsModel) handleLeftKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
+func (m *groupsModel) handleLeftKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
 	rows := m.visibleRows()
 	if len(rows) == 0 {
 		m.normalizeCursors()
@@ -114,11 +126,17 @@ func (m *groupsModel) handleLeftKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
 		}
 		selectFastest := key.String() == "T"
 		return m.testGroup(rows[m.leftCursor].name, selectFastest), groupTestStatus(selectFastest), false
+	case "u":
+		row := rows[m.leftCursor]
+		if row.typ == "Selector" {
+			return nil, "selector group cannot be unfixed", false
+		}
+		return m.unfixGroup(row.name), "unfixing " + row.name, false
 	}
 	return nil, "", false
 }
 
-func (m *groupsModel) handleRightKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
+func (m *groupsModel) handleRightKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
 	group := m.currentGroup()
 	if group == nil {
 		m.normalizeCursors()
@@ -151,6 +169,11 @@ func (m *groupsModel) handleRightKey(key tea.KeyMsg) (tea.Cmd, string, bool) {
 		return m.testNode(group.Name, nodes[m.rightCursor]), "testing node", false
 	case "T":
 		return m.testGroup(group.Name, true), groupTestStatus(true), false
+	case "u":
+		if group.Type == "Selector" {
+			return nil, "selector group cannot be unfixed", false
+		}
+		return m.unfixGroup(group.Name), "unfixing " + group.Name, false
 	}
 	return nil, "", false
 }

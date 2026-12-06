@@ -6,7 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/internal/termtext"
 )
@@ -22,7 +22,7 @@ func TestConfigRefreshUsesOnlyGETConfigs(t *testing.T) {
 	}))
 	app.active = tabConfig
 
-	_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	_, cmd := app.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
 	if cmd == nil {
 		t.Fatal("r returned no refresh command")
 	}
@@ -35,8 +35,8 @@ func TestConfigRefreshUsesOnlyGETConfigs(t *testing.T) {
 	if got := configGETs.Load(); got != 1 {
 		t.Fatalf("GET /configs calls = %d, want 1", got)
 	}
-	if strings.Contains(app.View(), "restart") || strings.Contains(helpFor(tabConfig, ""), "restart") {
-		t.Fatalf("config UI still advertises restart: view=%q help=%q", app.View(), helpFor(tabConfig, ""))
+	if strings.Contains(app.View().Content, "restart") || strings.Contains(helpFor(tabConfig, ""), "restart") {
+		t.Fatalf("config UI still advertises restart: view=%q help=%q", app.View().Content, helpFor(tabConfig, ""))
 	}
 }
 
@@ -55,9 +55,46 @@ func TestConfigLoadErrorsRemainSanitizedAndVisible(t *testing.T) {
 	if !app.statusErr || !strings.Contains(app.status, "東京") || strings.Contains(app.status, "CONFIG-") || strings.Contains(app.status, "\x1b") {
 		t.Fatalf("initial config status = %q, error=%v", app.status, app.statusErr)
 	}
-	_, refresh := app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	_, refresh := app.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
 	app.Update(refresh())
-	if !app.statusErr || !strings.Contains(app.View(), "東京") || strings.Contains(termtext.Multiline(app.View()), "CONFIG-") {
-		t.Fatalf("refreshed config error not sanitized and visible: status=%q view=%q", app.status, app.View())
+	if !app.statusErr || !strings.Contains(app.View().Content, "東京") || strings.Contains(termtext.Multiline(app.View().Content), "CONFIG-") {
+		t.Fatalf("refreshed config error not sanitized and visible: status=%q view=%q", app.status, app.View().Content)
+	}
+}
+
+func TestConfigRuntimeTogglesAndCacheActions(t *testing.T) {
+	var requests []string
+	app := newAppForTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/configs":
+			_, _ = w.Write([]byte(`{"mode":"rule","log-level":"info","ipv6":false,"allow-lan":false,"sniffing":false,"tcp-concurrent":false,"tun":{"enable":false,"stack":"mixed","device":"Mihomo","auto-redirect":true}}`))
+		case r.Method == http.MethodPatch && r.URL.Path == "/configs":
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodPost && (r.URL.Path == "/cache/fakeip/flush" || r.URL.Path == "/cache/dns/flush" || r.URL.Path == "/configs/geo"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	app.active = tabConfig
+	app.width, app.height = 100, 24
+	app.Update(app.config.load()())
+
+	for _, ch := range []rune{'i', 'a', 's', 'c', 'l', 'f', 'd', 'g'} {
+		_, cmd := app.Update(tea.KeyPressMsg{Code: ch, Text: string(ch)})
+		if cmd == nil {
+			t.Fatalf("key %q returned nil command", string(ch))
+		}
+		_, reload := app.Update(cmd())
+		if reload == nil {
+			t.Fatalf("key %q result did not trigger reload", string(ch))
+		}
+	}
+	joined := strings.Join(requests, "\n")
+	for _, want := range []string{"PATCH /configs", "POST /cache/fakeip/flush", "POST /cache/dns/flush", "POST /configs/geo"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("requests missing %q:\n%s", want, joined)
+		}
 	}
 }

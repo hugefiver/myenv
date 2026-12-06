@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
 )
@@ -29,7 +29,7 @@ func TestProxyDelayUsesRawNameWithSanitizedDisplay(t *testing.T) {
 		t.Fatalf("proxy view is not sanitized: %q", view)
 	}
 
-	cmd, _, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
+	cmd, _, _ := m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
 	if cmd == nil {
 		t.Fatal("delay test returned nil command")
 	}
@@ -61,6 +61,56 @@ func TestProxiesLoadExcludesNamesReportedByGroup(t *testing.T) {
 	}
 	if len(m.rows) != 1 || m.rows[0].name != "leaf" {
 		t.Fatalf("leaf rows = %#v, want only leaf", m.rows)
+	}
+}
+
+func TestProxiesLoadMergesProvidersTestsViaHealthcheckAndUpdates(t *testing.T) {
+	var healthcheckURI string
+	var providerUpdated atomic.Int32
+	m := newProxiesTestModel(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/proxies":
+			_, _ = w.Write([]byte(`{"proxies":{"DNS":{"name":"DNS","type":"Dns"},"PASS":{"name":"PASS","type":"PassRule"},"REMATCH":{"name":"REMATCH","type":"Rematch"}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/group":
+			_, _ = w.Write([]byte(`{"proxies":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/providers/proxies":
+			_, _ = w.Write([]byte(`{"providers":{"sub":{"name":"sub","type":"Proxy","vehicleType":"HTTP","testUrl":"https://cp.cloudflare.com","expectedStatus":"204","proxies":[{"name":"hk-1","type":"AnyTLS"}]}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/providers/proxies/sub/hk-1/healthcheck":
+			healthcheckURI = r.URL.RequestURI()
+			_, _ = w.Write([]byte(`{"delay":28}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/providers/proxies/sub":
+			providerUpdated.Add(1)
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	m.width, m.height = 80, 20
+
+	m.Update(m.load()())
+	if len(m.rows) != 1 || m.rows[0].name != "hk-1" || m.rows[0].provider != "sub" {
+		t.Fatalf("rows = %#v, want single provider node hk-1 from sub", m.rows)
+	}
+
+	delayCmd, _, _ := m.Update(tea.KeyPressMsg{Code: 'd', Text: "d"})
+	if delayCmd == nil {
+		t.Fatal("d returned nil command")
+	}
+	m.Update(delayCmd())
+	if !strings.Contains(healthcheckURI, "/providers/proxies/sub/hk-1/healthcheck") || !strings.Contains(healthcheckURI, "expected=204") {
+		t.Fatalf("healthcheck URI = %q", healthcheckURI)
+	}
+	if m.rows[0].delay != 28 {
+		t.Fatalf("provider node delay = %d, want 28", m.rows[0].delay)
+	}
+
+	updateCmd, _, _ := m.Update(tea.KeyPressMsg{Code: 'u', Text: "u"})
+	if updateCmd == nil {
+		t.Fatal("u returned nil command")
+	}
+	m.Update(updateCmd())
+	if got := providerUpdated.Load(); got != 1 {
+		t.Fatalf("provider update calls = %d, want 1", got)
 	}
 }
 

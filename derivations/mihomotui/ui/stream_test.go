@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
 )
@@ -42,7 +42,7 @@ func TestStreamRetryRejectsBlockedGeneration(t *testing.T) {
 		t.Fatal("first connections stream did not start")
 	}
 	first := app.conns.generation
-	app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+	app.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
 	select {
 	case <-secondStarted:
 	case <-time.After(time.Second):
@@ -335,7 +335,7 @@ func TestStreamRetryKeyStartsNewGenerationForAllTabs(t *testing.T) {
 				t.Fatal("first stream did not start")
 			}
 			first := streamGenerationForTab(app, tc.tab)
-			app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("r")})
+			app.Update(tea.KeyPressMsg{Code: 'r', Text: "r"})
 			select {
 			case <-secondStarted:
 			case <-time.After(time.Second):
@@ -358,4 +358,64 @@ func streamGenerationForTab(app *App, active tab) requestID {
 		return app.traffic.generation
 	}
 	return 0
+}
+
+func TestConnectionsMemorySniffHostCloseAndLogLevel(t *testing.T) {
+	var closed []string
+	var logLevels []string
+	started := make(chan string, 4)
+	app := newAppForTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodDelete && (r.URL.Path == "/connections/c1" || r.URL.Path == "/connections"):
+			closed = append(closed, r.URL.Path)
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && r.URL.Path == "/logs":
+			level := r.URL.Query().Get("level")
+			logLevels = append(logLevels, level)
+			started <- level
+			<-r.Context().Done()
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	app.width, app.height = 100, 24
+
+	app.conns.ingest(api.ConnectionsSnapshot{
+		Memory: 2 << 20,
+		Connections: []api.Connection{{
+			ID:       "c1",
+			Metadata: api.ConnMeta{SniffHost: "sniffed.example", DestinationPort: "443", Network: "tcp"},
+		}},
+	})
+	view := app.conns.View()
+	if !strings.Contains(view, "mem=2.0M") || !strings.Contains(view, "sniffed.example:443") {
+		t.Fatalf("connections view missing memory or sniffHost: %q", view)
+	}
+	app.active = tabConns
+	_, cmd := app.Update(tea.KeyPressMsg{Code: 'x', Text: "x"})
+	app.Update(cmd())
+	_, cmd = app.Update(tea.KeyPressMsg{Code: 'X', Text: "X"})
+	app.Update(cmd())
+	if len(closed) != 2 || closed[0] != "/connections/c1" || closed[1] != "/connections" {
+		t.Fatalf("closed paths = %v, want [/connections/c1 /connections]", closed)
+	}
+
+	app.switchTab(tabLogs)
+	select {
+	case lvl := <-started:
+		if lvl != "info" {
+			t.Fatalf("initial log level = %q, want info", lvl)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("initial log stream did not start")
+	}
+	app.Update(tea.KeyPressMsg{Code: 'l', Text: "l"})
+	select {
+	case lvl := <-started:
+		if lvl != "warning" {
+			t.Fatalf("cycled log level = %q, want warning", lvl)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cycled log stream did not start")
+	}
 }

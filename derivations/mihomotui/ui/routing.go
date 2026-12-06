@@ -1,13 +1,13 @@
 package ui
 
 import (
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/internal/termtext"
 )
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if key, ok := msg.(tea.KeyMsg); ok && key.String() == "ctrl+c" {
+	if key, ok := msg.(tea.KeyPressMsg); ok && key.String() == "ctrl+c" {
 		a.stopStreams()
 		a.Close()
 		return a, tea.Quit
@@ -33,10 +33,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.profiles.width, a.profiles.height = bw, bh
 		a.config.width, a.config.height = bw, bh
 		return a, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if cmd, handled := a.handleGlobalKey(v); handled {
 			return a, cmd
 		}
+		return a, a.dispatchActive(v)
+	case tea.PasteMsg:
 		return a, a.dispatchActive(v)
 	case tea.MouseMsg:
 		return a, a.dispatchActive(v)
@@ -44,7 +46,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, a.dispatchOwned(msg)
 }
 
-func (a *App) handleGlobalKey(k tea.KeyMsg) (tea.Cmd, bool) {
+func (a *App) handleGlobalKey(k tea.KeyPressMsg) (tea.Cmd, bool) {
 	if a.active == tabGroups && a.groups.searching {
 		return nil, false
 	}
@@ -111,9 +113,9 @@ func (a *App) dispatchOwned(msg tea.Msg) tea.Cmd {
 	var status string
 	var isErr bool
 	switch v := msg.(type) {
-	case groupsLoadedMsg, selectedMsg, groupDelayMsg, groupNodeDelayMsg:
+	case groupsLoadedMsg, selectedMsg, unfixedMsg, groupDelayMsg, groupNodeDelayMsg:
 		cmd, status, isErr = a.groups.Update(v)
-	case proxiesAllMsg, proxyDelayMsg:
+	case proxiesAllMsg, proxyDelayMsg, providerUpdatedMsg:
 		cmd, status, isErr = a.proxies.Update(v)
 	case profileResultMsg:
 		cmd, status, isErr = a.profiles.Update(v)
@@ -132,7 +134,7 @@ func (a *App) dispatchOwned(msg tea.Msg) tea.Cmd {
 		}
 	case configChangedMsg:
 		cmd, status, isErr = a.config.Update(v)
-	case connsSnapMsg:
+	case connsSnapMsg, connClosedMsg:
 		cmd, status, isErr = a.conns.Update(v)
 	case logEntryMsg:
 		cmd, status, isErr = a.logs.Update(v)

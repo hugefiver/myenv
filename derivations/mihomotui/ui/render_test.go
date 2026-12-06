@@ -59,7 +59,7 @@ func TestViewsSanitizeDynamicTextAndFitTerminalWidth(t *testing.T) {
 
 	for _, active := range []tab{tabGroups, tabProxies, tabConns, tabLogs, tabTraffic, tabProfiles, tabConfig} {
 		app.active = active
-		assertSafeRenderedView(t, app.View(), app.width)
+		assertSafeRenderedView(t, app.View().Content, app.width)
 	}
 }
 

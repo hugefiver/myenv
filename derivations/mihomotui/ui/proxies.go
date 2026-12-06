@@ -2,34 +2,37 @@ package ui
 
 import (
 	"context"
-	"errors"
 	"sort"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
 )
 
 type proxyRow struct {
-	rawName string
-	name    string
-	typ     string
-	delay   int
+	rawName  string
+	name     string
+	typ      string
+	provider string
+	delay    int
 }
 
 type proxiesModel struct {
-	ctx           context.Context
-	cli           *api.Client
-	loadRequests  requestTracker
-	delayRequests requestTracker
-	rows          []proxyRow
-	cursor        int
-	scroll        int
-	width         int
-	height        int
+	ctx             context.Context
+	cli             *api.Client
+	loadRequests    requestTracker
+	delayRequests   requestTracker
+	updateRequests  requestTracker
+	proxies         map[string]api.Proxy
+	providers       map[string]api.ProxyProvider
+	rows            []proxyRow
+	cursor          int
+	scroll          int
+	width           int
+	height          int
 }
 
 const proxiesLoadTarget = "proxies"
@@ -44,32 +47,14 @@ func (m *proxiesModel) load() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, reqTimeout)
 		defer cancel()
-		type proxyResult struct {
-			proxies map[string]api.Proxy
-			err     error
-		}
-		type groupResult struct {
-			groups []api.Proxy
-			err    error
-		}
-		proxies := make(chan proxyResult, 1)
-		groups := make(chan groupResult, 1)
-		go func() {
-			result, err := cli.Proxies(ctx)
-			proxies <- proxyResult{proxies: result, err: err}
-		}()
-		go func() {
-			result, err := cli.Groups(ctx)
-			groups <- groupResult{groups: result, err: err}
-		}()
-		loadedProxies := <-proxies
-		loadedGroups := <-groups
+		catalog, err := loadProxyCatalog(ctx, cli)
 		return proxiesAllMsg{
 			RequestID: id,
 			Target:    proxiesLoadTarget,
-			Proxies:   loadedProxies.proxies,
-			Groups:    loadedGroups.groups,
-			Err:       errors.Join(loadedProxies.err, loadedGroups.err),
+			Proxies:   catalog.proxies,
+			Groups:    catalog.groups,
+			Providers: catalog.providers,
+			Err:       err,
 		}
 	}
 }
@@ -79,6 +64,7 @@ type proxiesAllMsg struct {
 	Target    string
 	Proxies   map[string]api.Proxy
 	Groups    []api.Proxy
+	Providers map[string]api.ProxyProvider
 	Err       error
 }
 
@@ -89,15 +75,22 @@ type proxyDelayMsg struct {
 	Err       error
 }
 
+type providerUpdatedMsg struct {
+	RequestID requestID
+	Provider  string
+	Err       error
+}
+
 func isLeafProxy(t string) bool {
 	switch t {
-	case "Direct", "Reject", "RejectDrop", "Compatible", "Pass":
+	case "Direct", "Reject", "RejectDrop", "Compatible", "Pass", "PassRule", "Rematch", "Dns":
 		return false
 	}
 	return true
 }
 
 func (m *proxiesModel) ingest(p map[string]api.Proxy, groups []api.Proxy) {
+	m.proxies = p
 	groupNames := make(map[string]struct{}, len(groups))
 	for _, group := range groups {
 		groupNames[group.Name] = struct{}{}
@@ -113,7 +106,13 @@ func (m *proxiesModel) ingest(p map[string]api.Proxy, groups []api.Proxy) {
 		if n := len(pr.History); n > 0 {
 			d = pr.History[n-1].Delay
 		}
-		rows = append(rows, proxyRow{rawName: pr.Name, name: name, typ: typ, delay: d})
+		rows = append(rows, proxyRow{
+			rawName:  pr.Name,
+			name:     name,
+			typ:      typ,
+			provider: pr.ProviderName,
+			delay:    d,
+		})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		di, dj := rows[i].delay, rows[j].delay
@@ -143,6 +142,7 @@ func (m *proxiesModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 		if v.Err != nil {
 			return nil, "load failed: " + v.Err.Error(), true
 		}
+		m.providers = v.Providers
 		m.ingest(v.Proxies, v.Groups)
 		return nil, "proxies loaded", false
 	case proxyDelayMsg:
@@ -158,13 +158,21 @@ func (m *proxiesModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 			}
 		}
 		return nil, "tested " + termtext.SingleLine(v.Node), false
-	case tea.KeyMsg:
+	case providerUpdatedMsg:
+		if !m.updateRequests.IsCurrent(v.RequestID, v.Provider) {
+			return nil, "", false
+		}
+		if v.Err != nil {
+			return nil, "provider update: " + v.Err.Error(), true
+		}
+		return m.load(), "updated provider " + termtext.SingleLine(v.Provider), false
+	case tea.KeyPressMsg:
 		return m.handleKey(v)
 	}
 	return nil, "", false
 }
 
-func (m *proxiesModel) handleKey(k tea.KeyMsg) (tea.Cmd, string, bool) {
+func (m *proxiesModel) handleKey(k tea.KeyPressMsg) (tea.Cmd, string, bool) {
 	switch k.String() {
 	case "up", "k":
 		if m.cursor > 0 {
@@ -182,15 +190,33 @@ func (m *proxiesModel) handleKey(k tea.KeyMsg) (tea.Cmd, string, bool) {
 		}
 	case "r":
 		return m.load(), "refreshing", false
+	case "u":
+		if m.cursor < len(m.rows) {
+			row := m.rows[m.cursor]
+			if row.provider == "" {
+				return nil, "proxy has no provider", false
+			}
+			id := m.updateRequests.Begin(row.provider)
+			cli := m.cli
+			provider := row.provider
+			return func() tea.Msg {
+				ctx, cancel := context.WithTimeout(m.ctx, 10*reqTimeout)
+				defer cancel()
+				err := cli.UpdateProxyProvider(ctx, provider)
+				return providerUpdatedMsg{RequestID: id, Provider: provider, Err: err}
+			}, "updating provider " + termtext.SingleLine(provider), false
+		}
 	case "d", "t":
 		if m.cursor < len(m.rows) {
 			row := m.rows[m.cursor]
 			id := m.delayRequests.Begin(row.rawName)
 			cli := m.cli
+			proxies := m.proxies
+			providers := m.providers
 			return func() tea.Msg {
 				ctx, cancel := context.WithTimeout(m.ctx, 10*reqTimeout)
 				defer cancel()
-				d, err := cli.ProxyDelay(ctx, row.rawName, 5000)
+				d, err := measureProxyDelay(ctx, cli, row.rawName, proxies, providers, "", "", 5000)
 				return proxyDelayMsg{RequestID: id, Node: row.rawName, Delay: d, Err: err}
 			}, "testing " + row.name, false
 		}
@@ -203,7 +229,7 @@ func (m *proxiesModel) View() string {
 		return renderTextLine(m.width, segment(stMuted, "no proxies (press r)"))
 	}
 	var b strings.Builder
-	b.WriteString(renderTextLine(m.width, segment(stTitle, "Proxies"), segment(stMuted, "  (d/t test, r refresh)")) + "\n\n")
+	b.WriteString(renderTextLine(m.width, segment(stTitle, "Proxies"), segment(stMuted, "  (d/t test, u update provider, r refresh)")) + "\n\n")
 	view := m.height - 3
 	if view < 1 {
 		view = 1
@@ -226,6 +252,9 @@ func (m *proxiesModel) View() string {
 			segment(curStyle, cur),
 			segment(nameStyle, termtext.Truncate(r.name, m.width)),
 			segment(stMuted, "  ["+termtext.Truncate(r.typ, m.width)+"]"),
+		}
+		if r.provider != "" {
+			parts = append(parts, segment(stCyan, "  @"+termtext.Truncate(termtext.SingleLine(r.provider), m.width)))
 		}
 		if r.delay > 0 {
 			parts = append(parts, segment(stMuted, "  "+itoaMs(r.delay)))

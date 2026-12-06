@@ -69,12 +69,19 @@ func serve(errs chan<- error, run func() error) { errs <- run() }
 func (c *controller) apiHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/configs", c.handleConfigs)
+	mux.HandleFunc("/configs/geo", handleNoContentPost)
+	mux.HandleFunc("/cache/fakeip/flush", handleNoContentPost)
+	mux.HandleFunc("/cache/dns/flush", handleNoContentPost)
+	mux.HandleFunc("/version", handleVersion)
 	mux.HandleFunc("/group", handleGroup)
 	mux.HandleFunc("/proxies", handleProxies)
+	mux.HandleFunc("/providers/proxies", handleProxyProviders)
+	mux.HandleFunc("/providers/proxies/", handleProxyProvider)
 	mux.HandleFunc("/group/select/delay", handleGroupDelay)
 	mux.HandleFunc("/proxies/", handleProxy)
 	mux.HandleFunc("/traffic", handleTraffic)
 	mux.HandleFunc("/connections", handleConnections)
+	mux.HandleFunc("/connections/", handleCloseConnection)
 	mux.HandleFunc("/logs", handleLogs)
 	return mux
 }
@@ -100,7 +107,9 @@ func (c *controller) profileHandler() http.Handler {
 func (c *controller) handleConfigs(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		writeJSON(w, map[string]any{"mode": "rule", "tun": map[string]bool{"enable": false}})
+		writeJSON(w, map[string]any{"mode": "rule", "log-level": "info", "tun": map[string]any{"enable": false, "stack": "mixed"}})
+	case http.MethodPatch:
+		w.WriteHeader(http.StatusNoContent)
 	case http.MethodPut:
 		if r.URL.Query().Get("force") != "true" {
 			http.Error(w, "force=true is required", http.StatusBadRequest)
@@ -165,10 +174,64 @@ func handleGroupDelay(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]int{"node-a": 25, "node-b": 50})
 }
 
+func handleProxyProviders(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	writeJSON(w, map[string]any{"providers": map[string]any{
+		"sub": map[string]any{
+			"name":        "sub",
+			"type":        "Proxy",
+			"vehicleType": "HTTP",
+			"proxies": []map[string]any{
+				{"name": "provider-node", "type": "AnyTLS", "provider-name": "sub"},
+			},
+		},
+	}})
+}
+
+func handleProxyProvider(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case r.Method == http.MethodPut && r.URL.Path == "/providers/proxies/sub":
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodGet && r.URL.Path == "/providers/proxies/sub/provider-node/healthcheck":
+		writeJSON(w, map[string]int{"delay": 42})
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func handleVersion(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w)
+		return
+	}
+	writeJSON(w, map[string]any{"meta": true, "version": "v1.19.34"})
+}
+
+func handleNoContentPost(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func handleCloseConnection(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodDelete {
+		methodNotAllowed(w)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func handleProxy(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/proxies/"), "/delay")
 	switch {
 	case r.Method == http.MethodPut && r.URL.Path == "/proxies/select":
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodDelete && r.URL.Path == "/proxies/auto":
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/delay") && (name == "node-a" || name == "node-b"):
 		delay := 30
@@ -188,10 +251,15 @@ func handleTraffic(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleConnections(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodDelete {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	stream(w, r, func(tick int64) any {
 		return map[string]any{
 			"downloadTotal": 8192 + tick,
 			"uploadTotal":   4096 + tick,
+			"memory":        1048576,
 			"connections": []map[string]any{{
 				"id":       "fixture-connection",
 				"upload":   512 + tick,

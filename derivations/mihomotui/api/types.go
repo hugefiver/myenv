@@ -1,13 +1,53 @@
 package api
 
 type Proxy struct {
-	Name    string         `json:"name"`
-	Type    string         `json:"type"`
-	Now     string         `json:"now,omitempty"`
-	All     []string       `json:"all,omitempty"`
-	UDP     bool           `json:"udp,omitempty"`
-	History []DelaySample  `json:"history,omitempty"`
-	Extra   map[string]any `json:"extra,omitempty"`
+	Name           string         `json:"name"`
+	Type           string         `json:"type"`
+	Now            string         `json:"now,omitempty"`
+	All            []string       `json:"all,omitempty"`
+	Fixed          string         `json:"fixed,omitempty"`
+	Hidden         bool           `json:"hidden,omitempty"`
+	Icon           string         `json:"icon,omitempty"`
+	TestURL        string         `json:"testUrl,omitempty"`
+	ExpectedStatus string         `json:"expectedStatus,omitempty"`
+	Alive          bool           `json:"alive,omitempty"`
+	UDP            bool           `json:"udp,omitempty"`
+	UOT            bool           `json:"uot,omitempty"`
+	XUDP           bool           `json:"xudp,omitempty"`
+	TFO            bool           `json:"tfo,omitempty"`
+	MPTCP          bool           `json:"mptcp,omitempty"`
+	SMUX           bool           `json:"smux,omitempty"`
+	ProviderName   string         `json:"provider-name,omitempty"`
+	DialerProxy    string         `json:"dialer-proxy,omitempty"`
+	History        []DelaySample  `json:"history,omitempty"`
+	Extra          map[string]any `json:"extra,omitempty"`
+}
+
+type SubscriptionInfo struct {
+	Upload   int64 `json:"Upload"`
+	Download int64 `json:"Download"`
+	Total    int64 `json:"Total"`
+	Expire   int64 `json:"Expire"`
+}
+
+type ProxyProvider struct {
+	Name             string            `json:"name"`
+	Type             string            `json:"type"`
+	VehicleType      string            `json:"vehicleType"`
+	Proxies          []Proxy           `json:"proxies"`
+	TestURL          string            `json:"testUrl,omitempty"`
+	ExpectedStatus   string            `json:"expectedStatus,omitempty"`
+	UpdatedAt        string            `json:"updatedAt,omitempty"`
+	SubscriptionInfo *SubscriptionInfo `json:"subscriptionInfo,omitempty"`
+}
+
+type ProxyProvidersResp struct {
+	Providers map[string]ProxyProvider `json:"providers"`
+}
+
+type VersionInfo struct {
+	Meta    bool   `json:"meta"`
+	Version string `json:"version"`
 }
 
 type DelaySample struct {
@@ -43,19 +83,26 @@ type Connection struct {
 }
 
 type ConnMeta struct {
-	Network         string `json:"network"`
-	Type            string `json:"type"`
-	SourceIP        string `json:"sourceIP"`
-	DestinationIP   string `json:"destinationIP"`
-	SourcePort      string `json:"sourcePort"`
-	DestinationPort string `json:"destinationPort"`
-	Host            string `json:"host"`
-	ProcessPath     string `json:"processPath"`
+	Network           string `json:"network"`
+	Type              string `json:"type"`
+	SourceIP          string `json:"sourceIP"`
+	DestinationIP     string `json:"destinationIP"`
+	SourcePort        string `json:"sourcePort"`
+	DestinationPort   string `json:"destinationPort"`
+	InboundName       string `json:"inboundName,omitempty"`
+	RematchName       string `json:"rematchName,omitempty"`
+	Host              string `json:"host"`
+	SniffHost         string `json:"sniffHost,omitempty"`
+	DNSMode           string `json:"dnsMode,omitempty"`
+	Process           string `json:"process,omitempty"`
+	ProcessPath       string `json:"processPath"`
+	RemoteDestination string `json:"remoteDestination,omitempty"`
 }
 
 type ConnectionsSnapshot struct {
 	DownloadTotal int64        `json:"downloadTotal"`
 	UploadTotal   int64        `json:"uploadTotal"`
+	Memory        uint64       `json:"memory,omitempty"`
 	Connections   []Connection `json:"connections"`
 }
 
@@ -72,17 +119,26 @@ type Traffic struct {
 }
 
 type Tun struct {
-	Enable bool   `json:"enable"`
-	Stack  string `json:"stack,omitempty"`
+	Enable       bool   `json:"enable"`
+	Device       string `json:"device,omitempty"`
+	Stack        string `json:"stack,omitempty"`
+	AutoRoute    bool   `json:"auto-route,omitempty"`
+	AutoRedirect bool   `json:"auto-redirect,omitempty"`
 }
 
 type Config struct {
-	Port      int    `json:"port"`
-	SocksPort int    `json:"socks-port"`
-	MixedPort int    `json:"mixed-port"`
-	Mode      string `json:"mode"`
-	LogLevel  string `json:"log-level"`
-	AllowLan  bool   `json:"allow-lan"`
-	Tun       Tun    `json:"tun"`
-	IPv6      bool   `json:"ipv6"`
+	Port            int    `json:"port"`
+	SocksPort       int    `json:"socks-port"`
+	MixedPort       int    `json:"mixed-port"`
+	Mode            string `json:"mode"`
+	LogLevel        string `json:"log-level"`
+	AllowLan        bool   `json:"allow-lan"`
+	Tun             Tun    `json:"tun"`
+	IPv6            bool   `json:"ipv6"`
+	UnifiedDelay    bool   `json:"unified-delay"`
+	Sniffing        bool   `json:"sniffing"`
+	TCPConcurrent   bool   `json:"tcp-concurrent"`
+	FindProcessMode string `json:"find-process-mode"`
+	GeodataMode     bool   `json:"geodata-mode"`
+	GeoAutoUpdate   bool   `json:"geo-auto-update"`
 }

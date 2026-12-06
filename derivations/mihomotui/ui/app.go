@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
@@ -156,7 +156,14 @@ func (a *App) bodyDims() (int, int) {
 	return bw, innerH
 }
 
-func (a *App) View() string {
+func (a *App) View() tea.View {
+	v := tea.NewView(a.renderView())
+	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
+	return v
+}
+
+func (a *App) renderView() string {
 	if a.width <= 0 {
 		return "loading..."
 	}

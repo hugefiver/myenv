@@ -9,9 +9,11 @@ import (
 )
 
 type groupRow struct {
-	name string
-	now  string
-	typ  string
+	name   string
+	now    string
+	typ    string
+	fixed  string
+	hidden bool
 }
 
 type pane int
@@ -30,6 +32,7 @@ type groupsModel struct {
 	rows              []groupRow
 	all               map[string]api.Proxy
 	groups            map[string]api.Proxy
+	providers         map[string]api.ProxyProvider
 	leftCursor        int
 	leftScroll        int
 	rightCursor       int
@@ -41,6 +44,7 @@ type groupsModel struct {
 
 	cfg        *api.Config
 	showGlobal bool
+	showHidden bool
 	searching  bool
 	search     string
 }
@@ -88,7 +92,13 @@ func (m *groupsModel) ingest(proxies map[string]api.Proxy, groups []api.Proxy) {
 	rows := make([]groupRow, 0, len(groups))
 	for _, group := range groups {
 		m.groups[group.Name] = group
-		rows = append(rows, groupRow{name: group.Name, now: group.Now, typ: group.Type})
+		rows = append(rows, groupRow{
+			name:   group.Name,
+			now:    group.Now,
+			typ:    group.Type,
+			fixed:  group.Fixed,
+			hidden: group.Hidden,
+		})
 	}
 	sort.Slice(rows, func(i, j int) bool {
 		ai, aj := rows[i].name == "GLOBAL", rows[j].name == "GLOBAL"
@@ -105,12 +115,24 @@ func (m *groupsModel) hideGlobal() bool {
 	return !m.showGlobal && m.cfg != nil && strings.EqualFold(m.cfg.Mode, "rule")
 }
 
+func (m *groupsModel) hasHiddenGroups() bool {
+	for _, row := range m.rows {
+		if row.hidden {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *groupsModel) visibleRows() []groupRow {
 	out := make([]groupRow, 0, len(m.rows))
 	hideGlobal := m.hideGlobal()
 	query := strings.ToLower(m.search)
 	for _, row := range m.rows {
 		if hideGlobal && row.name == "GLOBAL" {
+			continue
+		}
+		if !m.showHidden && row.hidden {
 			continue
 		}
 		if query != "" && m.focus == paneLeft && !strings.Contains(strings.ToLower(row.name), query) {

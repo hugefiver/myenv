@@ -3,12 +3,12 @@ package ui
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestNormalizeSingleInputPasteIMEAndRunes(t *testing.T) {
-	input := appendKeyRunes("", tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("https://例.example/配置.yaml\r\n"), Paste: true})
-	input = appendKeyRunes(input, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("東京")})
+	input := appendKeyRunes("", tea.KeyPressMsg{Text: "https://例.example/配置.yaml\r\n"})
+	input = appendKeyRunes(input, tea.KeyPressMsg{Text: "東京"})
 	if got, want := input, "https://例.example/配置.yaml\r\n東京"; got != want {
 		t.Fatalf("appendKeyRunes() = %q, want %q", got, want)
 	}

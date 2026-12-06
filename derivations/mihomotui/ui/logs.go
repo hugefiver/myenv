@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
@@ -101,10 +101,13 @@ func (m *logsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 		if m.auto {
 			m.scroll = m.maxScroll()
 		}
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch v.String() {
 		case "r":
 			return m.start(m.send), "logs retrying", false
+		case "l":
+			m.level = nextLogLevel(m.level)
+			return m.start(m.send), "log level=" + m.level, false
 		case "up", "k":
 			m.auto = false
 			if m.scroll > 0 {
@@ -129,6 +132,19 @@ func (m *logsModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 		}
 	}
 	return nil, "", false
+}
+
+func nextLogLevel(level string) string {
+	switch strings.ToLower(level) {
+	case "info":
+		return "warning"
+	case "warning":
+		return "error"
+	case "error":
+		return "debug"
+	default:
+		return "info"
+	}
 }
 
 func (m *logsModel) retain(entry api.LogEntry) {
@@ -178,14 +194,15 @@ func (m *logsModel) View() string {
 	}
 	header := []textSegment{
 		segment(stTitle, "Logs"),
-		segment(stMuted, "  level="+m.level+"  auto="+auto+"  (a=toggle, c=clear, g=bottom, r=retry)"),
-	}
-	if m.errText != "" {
-		header = append(header, segment(stErr, "  error="+m.errText))
+		segment(stMuted, "  level="+m.level+"  auto="+auto),
 	}
 	if m.dropped > 0 {
 		header = append(header, segment(stWarn, "  dropped="+formatInt(int(m.dropped))))
 	}
+	if m.errText != "" {
+		header = append(header, segment(stErr, "  error="+m.errText))
+	}
+	header = append(header, segment(stMuted, "  (l=level, a=toggle, c=clear, g=bottom, r=retry)"))
 	b.WriteString(renderTextLine(m.width, header...))
 	b.WriteString("\n\n")
 	view := m.viewLines()
@@ -197,6 +214,8 @@ func (m *logsModel) View() string {
 	for _, e := range m.entries[start:end] {
 		col := stBase
 		switch strings.ToLower(e.Type) {
+		case "debug":
+			col = stMuted
 		case "warning":
 			col = stWarn
 		case "error":

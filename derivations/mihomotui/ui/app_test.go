@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
 	profileStore "mihomotui/profiles"
@@ -124,7 +124,7 @@ func TestCtrlCCancelsAppBeforeModalDispatch(t *testing.T) {
 			app := newAppForTest(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 			test.setup(app)
 
-			_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+			_, cmd := app.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 			if cmd == nil {
 				t.Fatal("Ctrl-C returned nil command")
 			}
@@ -250,11 +250,11 @@ func TestAsyncOwnerRoutingWhileAnotherTabIsActive(t *testing.T) {
 	app.groups.rows = append(app.groups.rows, groupRow{name: "G2", typ: "Selector"})
 	app.groups.all["G2"] = api.Proxy{Name: "G2", Type: "Selector"}
 	app.proxies.cursor = 0
-	app.Update(tea.KeyMsg{Type: tea.KeyDown})
+	app.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	if app.groups.leftCursor != 1 || app.proxies.cursor != 0 {
 		t.Fatalf("key dispatch changed wrong owner: groups=%d proxies=%d", app.groups.leftCursor, app.proxies.cursor)
 	}
-	app.Update(tea.MouseMsg{})
+	app.Update(tea.MouseClickMsg{})
 }
 
 func TestAsyncPlaintextWarningPersistsAfterConfigSuccess(t *testing.T) {
@@ -272,8 +272,8 @@ func TestAsyncPlaintextWarningPersistsAfterConfigSuccess(t *testing.T) {
 	configLoadID := app.config.loadRequests.Begin(configLoadTarget)
 	app.Update(configLoadedMsg{RequestID: configLoadID, Target: configLoadTarget, Config: &api.Config{Mode: "rule"}})
 
-	if !strings.Contains(app.View(), "plaintext HTTP sends the Mihomo secret") {
-		t.Fatalf("persistent client warning missing from view: %q", app.View())
+	if !strings.Contains(app.View().Content, "plaintext HTTP sends the Mihomo secret") {
+		t.Fatalf("persistent client warning missing from view: %q", app.View().Content)
 	}
 }
 

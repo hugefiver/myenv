@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
 )
@@ -15,6 +15,7 @@ type groupsLoadedMsg struct {
 	Target    string
 	Proxies   map[string]api.Proxy
 	Groups    []api.Proxy
+	Providers map[string]api.ProxyProvider
 	Err       error
 }
 
@@ -26,6 +27,13 @@ type selectedMsg struct {
 	OperationID     requestID
 	SelectionIntent bool
 	Err             error
+}
+
+type unfixedMsg struct {
+	RequestID requestID
+	Target    string
+	Group     string
+	Err       error
 }
 
 type groupDelayMsg struct {
@@ -57,32 +65,14 @@ func (m *groupsModel) load() tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, reqTimeout)
 		defer cancel()
-		type proxyResult struct {
-			proxies map[string]api.Proxy
-			err     error
-		}
-		type groupResult struct {
-			groups []api.Proxy
-			err    error
-		}
-		proxies := make(chan proxyResult, 1)
-		groups := make(chan groupResult, 1)
-		go func() {
-			result, err := cli.Proxies(ctx)
-			proxies <- proxyResult{proxies: result, err: err}
-		}()
-		go func() {
-			result, err := cli.Groups(ctx)
-			groups <- groupResult{groups: result, err: err}
-		}()
-		loadedProxies := <-proxies
-		loadedGroups := <-groups
+		catalog, err := loadProxyCatalog(ctx, cli)
 		return groupsLoadedMsg{
 			RequestID: id,
 			Target:    groupsLoadTarget,
-			Proxies:   loadedProxies.proxies,
-			Groups:    loadedGroups.groups,
-			Err:       errors.Join(loadedProxies.err, loadedGroups.err),
+			Proxies:   catalog.proxies,
+			Groups:    catalog.groups,
+			Providers: catalog.providers,
+			Err:       err,
 		}
 	}
 }
@@ -103,10 +93,24 @@ func (m *groupsModel) selectNodeForOperation(group, node string, operationID req
 	}
 }
 
+func (m *groupsModel) unfixGroup(group string) tea.Cmd {
+	m.delayRequests.Begin(group)
+	id := m.selectionRequests.Begin(group)
+	cli := m.cli
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(m.ctx, reqTimeout)
+		defer cancel()
+		err := cli.UnfixProxy(ctx, group)
+		return unfixedMsg{RequestID: id, Target: group, Group: group, Err: err}
+	}
+}
+
 func (m *groupsModel) testGroup(name string, selectionIntent bool) tea.Cmd {
 	id := m.delayRequests.Begin(name)
 	group, ok := m.groupByName(name)
 	cli := m.cli
+	proxies := m.all
+	providers := m.providers
 	return func() tea.Msg {
 		if !ok {
 			return groupDelayMsg{RequestID: id, Target: name, Group: name, SelectionIntent: selectionIntent, Err: errors.New("group no longer exists")}
@@ -114,15 +118,15 @@ func (m *groupsModel) testGroup(name string, selectionIntent bool) tea.Cmd {
 		ctx, cancel := context.WithTimeout(m.ctx, 10*reqTimeout)
 		defer cancel()
 		if group.Type == "Selector" {
-			delay, err := cli.GroupDelay(ctx, name, 5000)
+			delay, err := cli.GroupDelayWithOptions(ctx, name, group.TestURL, group.ExpectedStatus, 5000)
 			return groupDelayMsg{RequestID: id, Target: name, Group: name, SelectionIntent: selectionIntent, Delay: delay, Err: err}
 		}
-		delay, err := proxyDelays(ctx, cli, group.All)
+		delay, err := proxyDelays(ctx, cli, group.All, proxies, providers, group.TestURL, group.ExpectedStatus)
 		return groupDelayMsg{RequestID: id, Target: name, Group: name, SelectionIntent: selectionIntent, Delay: delay, Err: err}
 	}
 }
 
-func proxyDelays(ctx context.Context, cli *api.Client, nodes []string) (api.GroupDelayResp, error) {
+func proxyDelays(ctx context.Context, cli *api.Client, nodes []string, proxies map[string]api.Proxy, providers map[string]api.ProxyProvider, testURL, expectedStatus string) (api.GroupDelayResp, error) {
 	type result struct {
 		node  string
 		delay int
@@ -132,7 +136,7 @@ func proxyDelays(ctx context.Context, cli *api.Client, nodes []string) (api.Grou
 	for _, node := range nodes {
 		node := node
 		go func() {
-			delay, err := cli.ProxyDelay(ctx, node, 5000)
+			delay, err := measureProxyDelay(ctx, cli, node, proxies, providers, testURL, expectedStatus, 5000)
 			results <- result{node: node, delay: delay, err: err}
 		}()
 	}
@@ -150,15 +154,22 @@ func proxyDelays(ctx context.Context, cli *api.Client, nodes []string) (api.Grou
 	return delays, errors.Join(errs...)
 }
 
-func (m *groupsModel) testNode(group, node string) tea.Cmd {
-	target := groupNodeDelayTarget(group, node)
+func (m *groupsModel) testNode(groupName, node string) tea.Cmd {
+	target := groupNodeDelayTarget(groupName, node)
 	id := m.delayRequests.Begin(target)
 	cli := m.cli
+	proxies := m.all
+	providers := m.providers
+	var testURL, expectedStatus string
+	if group, ok := m.groupByName(groupName); ok {
+		testURL = group.TestURL
+		expectedStatus = group.ExpectedStatus
+	}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, 10*reqTimeout)
 		defer cancel()
-		delay, err := cli.ProxyDelay(ctx, node, 5000)
-		return groupNodeDelayMsg{RequestID: id, Target: target, Group: group, Node: node, Delay: delay, Err: err}
+		delay, err := measureProxyDelay(ctx, cli, node, proxies, providers, testURL, expectedStatus, 5000)
+		return groupNodeDelayMsg{RequestID: id, Target: target, Group: groupName, Node: node, Delay: delay, Err: err}
 	}
 }
 
@@ -169,6 +180,7 @@ func (m *groupsModel) handleGroupsLoaded(result groupsLoadedMsg) (tea.Cmd, strin
 	if result.Err != nil {
 		return nil, "load failed: " + result.Err.Error(), true
 	}
+	m.providers = result.Providers
 	m.ingest(result.Proxies, result.Groups)
 	for name, proxy := range result.Proxies {
 		if n := len(proxy.History); n > 0 {
@@ -230,4 +242,14 @@ func (m *groupsModel) handleSelected(result selectedMsg) (tea.Cmd, string, bool)
 		return nil, "select failed: " + result.Err.Error(), true
 	}
 	return m.load(), "selected " + result.Node, false
+}
+
+func (m *groupsModel) handleUnfixed(result unfixedMsg) (tea.Cmd, string, bool) {
+	if !m.selectionRequests.IsCurrent(result.RequestID, result.Target) {
+		return nil, "", false
+	}
+	if result.Err != nil {
+		return nil, "unfix failed: " + result.Err.Error(), true
+	}
+	return m.load(), "unfixed " + result.Group, false
 }

@@ -6,10 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"time"
 )
 
 const MaxStreamLineBytes = 16 << 20
+
+var connectionsPollInterval = time.Second
 
 func (c *Client) streamJSON(ctx context.Context, endpoint string, decode func([]byte) error) error {
 	label := requestLabel(http.MethodGet, endpoint)
@@ -64,18 +68,34 @@ func readStreamLine(reader *bufio.Reader) ([]byte, error) {
 }
 
 func (c *Client) StreamConnections(ctx context.Context, out chan<- ConnectionsSnapshot) error {
-	return c.streamJSON(ctx, "/connections", func(data []byte) error {
-		var snapshot ConnectionsSnapshot
-		if err := json.Unmarshal(data, &snapshot); err != nil {
-			return fmt.Errorf("decode: %w", err)
+	for {
+		delivered := 0
+		err := c.streamJSON(ctx, "/connections", func(data []byte) error {
+			var snapshot ConnectionsSnapshot
+			if err := json.Unmarshal(data, &snapshot); err != nil {
+				return fmt.Errorf("decode: %w", err)
+			}
+			select {
+			case out <- snapshot:
+				delivered++
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		})
+		if delivered == 0 || !errors.Is(err, io.EOF) || ctx.Err() != nil {
+			return err
 		}
+		timer := time.NewTimer(connectionsPollInterval)
 		select {
-		case out <- snapshot:
-			return nil
 		case <-ctx.Done():
-			return ctx.Err()
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return fmt.Errorf("GET /connections: %w", ctx.Err())
+		case <-timer.C:
 		}
-	})
+	}
 }
 
 func (c *Client) StreamLogs(ctx context.Context, level string, out chan<- LogEntry) error {

@@ -213,3 +213,39 @@ func TestStreamTrafficIgnoresWholeResponseClientTimeout(t *testing.T) {
 		t.Fatalf("Traffic = %#v", got)
 	}
 }
+
+func TestStreamConnectionsPollsSingleSnapshotEndpoints(t *testing.T) {
+	prevInterval := connectionsPollInterval
+	connectionsPollInterval = 5 * time.Millisecond
+	t.Cleanup(func() { connectionsPollInterval = prevInterval })
+
+	var calls atomic.Int32
+	c := newClientForURL(t, "https://controller.test")
+	c.HTTP = &http.Client{Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		n := calls.Add(1)
+		body := `{"uploadTotal":1,"downloadTotal":2,"memory":1024,"connections":[]}`
+		if n >= 2 {
+			body = `{"uploadTotal":3,"downloadTotal":4,"memory":2048,"connections":[]}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+	})}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	out := make(chan ConnectionsSnapshot, 2)
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- c.StreamConnections(ctx, out)
+	}()
+
+	first := <-out
+	second := <-out
+	cancel()
+	err := <-errCh
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("StreamConnections() error = %v, want context.Canceled", err)
+	}
+	if first.UploadTotal != 1 || first.Memory != 1024 || second.UploadTotal != 3 || second.Memory != 2048 {
+		t.Fatalf("polled snapshots = %#v, %#v", first, second)
+	}
+}

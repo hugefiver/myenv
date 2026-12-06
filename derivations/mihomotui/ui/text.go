@@ -4,14 +4,14 @@ import (
 	"errors"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
-func appendKeyRunes(input string, key tea.KeyMsg) string {
-	if key.Type != tea.KeyRunes {
+func appendKeyRunes(input string, key tea.KeyPressMsg) string {
+	if key.Text == "" {
 		return input
 	}
-	return input + string(key.Runes)
+	return input + key.Text
 }
 
 func removeLastRune(input string) string {

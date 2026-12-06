@@ -8,7 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
 )
@@ -39,16 +39,16 @@ func TestGroupsLoadUsesGroupIdentityWhileInactive(t *testing.T) {
 }
 
 func TestGroupsEmptyNavigationKeepsNeutralCursors(t *testing.T) {
-	keys := []tea.KeyMsg{
-		{Type: tea.KeyHome},
-		{Type: tea.KeyEnd},
-		{Type: tea.KeyUp},
-		{Type: tea.KeyDown},
-		{Type: tea.KeyLeft},
-		{Type: tea.KeyRight},
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyRunes, Runes: []rune("t")},
-		{Type: tea.KeyRunes, Runes: []rune("T")},
+	keys := []tea.KeyPressMsg{
+		{Code: tea.KeyHome},
+		{Code: tea.KeyEnd},
+		{Code: tea.KeyUp},
+		{Code: tea.KeyDown},
+		{Code: tea.KeyLeft},
+		{Code: tea.KeyRight},
+		{Code: tea.KeyEnter},
+		{Code: 't', Text: "t"},
+		{Code: 'T', Text: "T"},
 	}
 	for _, tc := range []struct {
 		name  string
@@ -96,11 +96,11 @@ func TestGroupsEmptyNavigationKeepsNeutralCursors(t *testing.T) {
 func TestGroupSearchAcceptsPasteIMEAndRuneBackspace(t *testing.T) {
 	m := newGroupsModel(context.Background(), nil)
 	m.searching = true
-	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("東京"), Paste: true})
+	m.Update(tea.PasteMsg{Content: "東京"})
 	if got, want := m.search, "東京"; got != want {
 		t.Fatalf("paste search = %q, want %q", got, want)
 	}
-	m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if got, want := m.search, "東"; got != want {
 		t.Fatalf("backspace search = %q, want %q", got, want)
 	}
@@ -108,7 +108,7 @@ func TestGroupSearchAcceptsPasteIMEAndRuneBackspace(t *testing.T) {
 	app := newAppForTest(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	app.active = tabGroups
 	app.groups.searching = true
-	_, cmd := app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q"), Paste: true})
+	_, cmd := app.Update(tea.PasteMsg{Content: "q"})
 	if cmd != nil {
 		if _, quit := cmd().(tea.QuitMsg); quit {
 			t.Fatal("pasted q quit the app instead of becoming search text")
@@ -129,6 +129,28 @@ func TestRenderedGroupDelayUsesGroupName(t *testing.T) {
 
 	if got := m.View(); !strings.Contains(got, "42ms") {
 		t.Fatalf("View() = %q, want group delay keyed by Alpha", got)
+	}
+}
+
+func TestGroupsHiddenToggleAndFixedIndicator(t *testing.T) {
+	m := newGroupsModel(context.Background(), nil)
+	m.width, m.height = 100, 24
+	m.ingest(
+		map[string]api.Proxy{"n1": {Name: "n1", Type: "AnyTLS"}},
+		[]api.Proxy{
+			{Name: "Auto", Type: "URLTest", Now: "n1", Fixed: "n1", All: []string{"n1"}},
+			{Name: "Secret", Type: "Selector", Now: "n1", Hidden: true, All: []string{"n1"}},
+		},
+	)
+	if rows := m.visibleRows(); len(rows) != 1 || rows[0].name != "Auto" {
+		t.Fatalf("visibleRows() = %#v, want hidden group omitted", rows)
+	}
+	if view := m.View(); !strings.Contains(view, "(fixed, u unfix)") || !strings.Contains(view, "H to show") {
+		t.Fatalf("View() missing fixed or hidden indicator: %q", view)
+	}
+	m.Update(tea.KeyPressMsg{Code: 'H', Text: "H"})
+	if rows := m.visibleRows(); len(rows) != 2 {
+		t.Fatalf("visibleRows() after H = %#v, want 2", rows)
 	}
 }
 

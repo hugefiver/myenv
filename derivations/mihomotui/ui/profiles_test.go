@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
 	profileStore "mihomotui/profiles"
@@ -24,12 +24,12 @@ func TestProfileInputUsesWholePaste(t *testing.T) {
 	model, _, _, closeServer := newProfileTestModel(t, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	defer closeServer()
 	model.importing = true
-	cmd, status, isErr := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q16東京"), Paste: true})
+	cmd, status, isErr := model.Update(tea.PasteMsg{Content: "q16東京"})
 	if cmd != nil || status != "" || isErr || model.input != "q16東京" || !model.importing {
 		t.Fatalf("pasted input state = input %q, importing %v, cmd %v, status %q, err %v", model.input, model.importing, cmd != nil, status, isErr)
 	}
 	model.input = "first\nsecond"
-	cmd, status, isErr = model.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	cmd, status, isErr = model.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd != nil || !isErr || status != "profile source must be a single line" || !model.importing {
 		t.Fatalf("invalid submitted input = importing %v, cmd %v, status %q, error %v", model.importing, cmd != nil, status, isErr)
 	}
@@ -151,7 +151,7 @@ func TestProfileActivationCommitsOnlyAfterNoContent(t *testing.T) {
 	entry := importProfileFile(t, store, "exact payload\n")
 	model.syncFromStore()
 	model.cursor = profileIndex(model, entry.ID)
-	cmd, _, _ := model.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	cmd, _, _ := model.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("activation command is nil")
 	}
@@ -205,7 +205,7 @@ func TestProfileActivationRejectPreservesPreviousActive(t *testing.T) {
 	model.syncFromStore()
 	model.cursor = profileIndex(model, second.ID)
 
-	cmd, _, _ := model.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	cmd, _, _ := model.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	status, isErr := executeProfileCommand(t, model, cmd)
 	if !isErr || !strings.HasPrefix(status, "activation failed: ") {
 		t.Fatalf("activation status = %q, error = %v", status, isErr)
@@ -232,7 +232,7 @@ func TestProfileActivationPartialSuccessStatuses(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		cmd, _, _ := model.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+		cmd, _, _ := model.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		status, isErr := executeProfileCommand(t, model, cmd)
 		if !isErr || !strings.HasPrefix(status, "runtime and boot snapshot updated; active metadata persistence failed: ") {
 			t.Fatalf("partial activation status = %q, error = %v", status, isErr)
@@ -269,7 +269,7 @@ func TestProfileActivationPartialSuccessStatuses(t *testing.T) {
 		model.syncFromStore()
 		model.cursor = profileIndex(model, second.ID)
 
-		cmd, _, _ := model.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+		cmd, _, _ := model.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 		status, isErr := executeProfileCommand(t, model, cmd)
 		if !isErr || !strings.HasPrefix(status, "runtime activation succeeded; boot snapshot update failed: ") {
 			t.Fatalf("partial activation status = %q, error = %v", status, isErr)
@@ -320,7 +320,7 @@ func TestProfileRefreshUpdatesAndActivatesWithFailureBoundaries(t *testing.T) {
 	downloadBody = "refreshed URL"
 	mu.Unlock()
 	model.cursor = profileIndex(model, urlEntry.ID)
-	cmd, _, _ := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	cmd, _, _ := model.handleKey(tea.KeyPressMsg{Code: 'R', Text: "R"})
 	status, isErr := executeProfileCommand(t, model, cmd)
 	if isErr || status != "refreshed and activated: subscription.yaml" {
 		t.Fatalf("refresh status = %q, error = %v", status, isErr)
@@ -336,7 +336,7 @@ func TestProfileRefreshUpdatesAndActivatesWithFailureBoundaries(t *testing.T) {
 	downloadBody = "network failure"
 	mu.Unlock()
 	model.cursor = profileIndex(model, urlEntry.ID)
-	cmd, _, _ = model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	cmd, _, _ = model.handleKey(tea.KeyPressMsg{Code: 'R', Text: "R"})
 	status, isErr = executeProfileCommand(t, model, cmd)
 	if !isErr || !strings.HasPrefix(status, "refresh failed: ") {
 		t.Fatalf("download failure status = %q, error = %v", status, isErr)
@@ -356,7 +356,7 @@ func TestProfileRefreshUpdatesAndActivatesWithFailureBoundaries(t *testing.T) {
 	configStatus = http.StatusBadRequest
 	mu.Unlock()
 	model.cursor = profileIndex(model, urlEntry.ID)
-	cmd, _, _ = model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'R'}})
+	cmd, _, _ = model.handleKey(tea.KeyPressMsg{Code: 'R', Text: "R"})
 	status, isErr = executeProfileCommand(t, model, cmd)
 	if !isErr || !strings.HasPrefix(status, "refreshed content stored; activation failed: ") {
 		t.Fatalf("activation reject status = %q, error = %v", status, isErr)
@@ -378,7 +378,7 @@ func TestProfileDeleteActiveAndInactive(t *testing.T) {
 	model.syncFromStore()
 
 	model.cursor = profileIndex(model, active.ID)
-	cmd, status, isErr := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	cmd, status, isErr := model.handleKey(tea.KeyPressMsg{Code: 'd', Text: "d"})
 	if cmd == nil || status == "cannot delete active profile" || isErr {
 		t.Fatalf("delete start = cmd %v, status %q, error %v", cmd != nil, status, isErr)
 	}
@@ -388,7 +388,7 @@ func TestProfileDeleteActiveAndInactive(t *testing.T) {
 	}
 
 	model.cursor = profileIndex(model, inactive.ID)
-	cmd, _, _ = model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	cmd, _, _ = model.handleKey(tea.KeyPressMsg{Code: 'd', Text: "d"})
 	status, isErr = executeProfileCommand(t, model, cmd)
 	if isErr || status != "deleted: source.yaml" {
 		t.Fatalf("inactive delete status = %q, error = %v", status, isErr)
@@ -437,13 +437,13 @@ func TestProfileSingleFlightBlocksThenRetries(t *testing.T) {
 	model.syncFromStore()
 	model.width, model.height = 80, 20
 	model.cursor = profileIndex(model, first.ID)
-	firstCmd, _, _ := model.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	firstCmd, _, _ := model.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	firstResult := make(chan tea.Msg, 1)
 	go func() { firstResult <- firstCmd() }()
 	<-firstStarted
 
 	model.cursor = profileIndex(model, second.ID)
-	secondCmd, status, isErr := model.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	secondCmd, status, isErr := model.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if secondCmd != nil || status != "profile operation already in progress" || !isErr {
 		t.Fatalf("blocked second operation = cmd %v, status %q, error %v", secondCmd != nil, status, isErr)
 	}
@@ -454,7 +454,7 @@ func TestProfileSingleFlightBlocksThenRetries(t *testing.T) {
 	}
 
 	model.cursor = profileIndex(model, second.ID)
-	secondCmd, _, _ = model.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	secondCmd, _, _ = model.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	status, isErr = executeProfileCommand(t, model, secondCmd)
 	if isErr || status != "activated: second.yaml" {
 		t.Fatalf("second activation status = %q, error = %v", status, isErr)
@@ -511,10 +511,10 @@ func submitProfileImport(t *testing.T, model *profilesModel, input string) tea.C
 	t.Helper()
 	model.importing = true
 	model.input = ""
-	if cmd, _, _ := model.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(input), Paste: true}); cmd != nil {
+	if cmd, _, _ := model.Update(tea.PasteMsg{Content: input}); cmd != nil {
 		t.Fatal("pasted input returned a command")
 	}
-	cmd, _, _ := model.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	cmd, _, _ := model.handleKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("submitted import returned nil command")
 	}

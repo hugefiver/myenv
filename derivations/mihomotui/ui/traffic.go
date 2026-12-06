@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
@@ -95,7 +95,7 @@ func (m *trafficModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 		if v.t.Down > m.maxDn {
 			m.maxDn = v.t.Down
 		}
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if v.String() == "r" {
 			return m.start(m.send), "traffic retrying", false
 		}

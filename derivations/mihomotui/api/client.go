@@ -175,6 +175,24 @@ func readBounded(body io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+type HTTPStatusError struct {
+	Label      string
+	StatusCode int
+	Detail     string
+}
+
+func (e *HTTPStatusError) Error() string {
+	if e.Detail == "" {
+		return fmt.Sprintf("%s: http %d", e.Label, e.StatusCode)
+	}
+	return fmt.Sprintf("%s: http %d: %s", e.Label, e.StatusCode, e.Detail)
+}
+
+func IsStatusCode(err error, code int) bool {
+	var statusErr *HTTPStatusError
+	return errors.As(err, &statusErr) && statusErr.StatusCode == code
+}
+
 func (c *Client) statusError(label string, resp *http.Response) error {
 	data, err := readBounded(resp.Body, MaxErrorBytes)
 	detail := ""
@@ -183,10 +201,7 @@ func (c *Client) statusError(label string, resp *http.Response) error {
 	} else {
 		detail = strings.TrimSpace(termtext.SingleLine(string(data)))
 	}
-	if detail == "" {
-		return fmt.Errorf("%s: http %d", label, resp.StatusCode)
-	}
-	return fmt.Errorf("%s: http %d: %s", label, resp.StatusCode, detail)
+	return &HTTPStatusError{Label: label, StatusCode: resp.StatusCode, Detail: detail}
 }
 
 func (c *Client) do(ctx context.Context, method, endpoint string, body any, out any) error {
@@ -232,13 +247,59 @@ func (c *Client) Groups(ctx context.Context) ([]Proxy, error) {
 	return response.Proxies, nil
 }
 
+func delayQuery(testURL, expectedStatus string, timeoutMs int) string {
+	if testURL == "" {
+		testURL = TestURL
+	}
+	query := fmt.Sprintf("?url=%s&timeout=%d", url.QueryEscape(testURL), timeoutMs)
+	if expectedStatus != "" {
+		query += "&expected=" + url.QueryEscape(expectedStatus)
+	}
+	return query
+}
+
+func (c *Client) ProxyProviders(ctx context.Context) (map[string]ProxyProvider, error) {
+	var response ProxyProvidersResp
+	if err := c.do(ctx, http.MethodGet, "/providers/proxies", nil, &response); err != nil {
+		return nil, err
+	}
+	return response.Providers, nil
+}
+
+func (c *Client) UpdateProxyProvider(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodPut, "/providers/proxies/"+url.PathEscape(name), nil, nil)
+}
+
+func (c *Client) HealthCheckProxyProvider(ctx context.Context, name string) error {
+	return c.do(ctx, http.MethodGet, "/providers/proxies/"+url.PathEscape(name)+"/healthcheck", nil, nil)
+}
+
 func (c *Client) SelectProxy(ctx context.Context, group, node string) error {
 	return c.do(ctx, http.MethodPut, "/proxies/"+url.PathEscape(group), map[string]string{"name": node}, nil)
 }
 
+func (c *Client) UnfixProxy(ctx context.Context, group string) error {
+	return c.do(ctx, http.MethodDelete, "/proxies/"+url.PathEscape(group), nil, nil)
+}
+
 func (c *Client) ProxyDelay(ctx context.Context, name string, timeoutMs int) (int, error) {
-	query := fmt.Sprintf("?url=%s&timeout=%d", url.QueryEscape(TestURL), timeoutMs)
-	endpoint := "/proxies/" + url.PathEscape(name) + "/delay" + query
+	return c.ProxyDelayWithOptions(ctx, name, "", "", timeoutMs)
+}
+
+func (c *Client) ProxyDelayWithOptions(ctx context.Context, name, testURL, expectedStatus string, timeoutMs int) (int, error) {
+	endpoint := "/proxies/" + url.PathEscape(name) + "/delay" + delayQuery(testURL, expectedStatus, timeoutMs)
+	var response DelayResp
+	if err := c.do(ctx, http.MethodGet, endpoint, nil, &response); err != nil {
+		return 0, err
+	}
+	if response.Message != "" {
+		return 0, fmt.Errorf("GET %s: %s", endpoint, termtext.SingleLine(response.Message))
+	}
+	return response.Delay, nil
+}
+
+func (c *Client) ProviderProxyDelay(ctx context.Context, provider, name, testURL, expectedStatus string, timeoutMs int) (int, error) {
+	endpoint := "/providers/proxies/" + url.PathEscape(provider) + "/" + url.PathEscape(name) + "/healthcheck" + delayQuery(testURL, expectedStatus, timeoutMs)
 	var response DelayResp
 	if err := c.do(ctx, http.MethodGet, endpoint, nil, &response); err != nil {
 		return 0, err
@@ -250,12 +311,31 @@ func (c *Client) ProxyDelay(ctx context.Context, name string, timeoutMs int) (in
 }
 
 func (c *Client) GroupDelay(ctx context.Context, name string, timeoutMs int) (GroupDelayResp, error) {
-	query := fmt.Sprintf("?url=%s&timeout=%d", url.QueryEscape(TestURL), timeoutMs)
+	return c.GroupDelayWithOptions(ctx, name, "", "", timeoutMs)
+}
+
+func (c *Client) GroupDelayWithOptions(ctx context.Context, name, testURL, expectedStatus string, timeoutMs int) (GroupDelayResp, error) {
 	var response GroupDelayResp
-	if err := c.do(ctx, http.MethodGet, "/group/"+url.PathEscape(name)+"/delay"+query, nil, &response); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/group/"+url.PathEscape(name)+"/delay"+delayQuery(testURL, expectedStatus, timeoutMs), nil, &response); err != nil {
 		return nil, err
 	}
 	return response, nil
+}
+
+func (c *Client) CloseConnection(ctx context.Context, id string) error {
+	return c.do(ctx, http.MethodDelete, "/connections/"+url.PathEscape(id), nil, nil)
+}
+
+func (c *Client) CloseAllConnections(ctx context.Context) error {
+	return c.do(ctx, http.MethodDelete, "/connections", nil, nil)
+}
+
+func (c *Client) Version(ctx context.Context) (*VersionInfo, error) {
+	var info VersionInfo
+	if err := c.do(ctx, http.MethodGet, "/version", nil, &info); err != nil {
+		return nil, err
+	}
+	return &info, nil
 }
 
 func (c *Client) Configs(ctx context.Context) (*Config, error) {
@@ -276,6 +356,38 @@ func (c *Client) SetMode(ctx context.Context, mode string) error {
 
 func (c *Client) SetTun(ctx context.Context, enable bool) error {
 	return c.PatchConfig(ctx, map[string]any{"tun": map[string]any{"enable": enable}})
+}
+
+func (c *Client) SetIPv6(ctx context.Context, enable bool) error {
+	return c.PatchConfig(ctx, map[string]bool{"ipv6": enable})
+}
+
+func (c *Client) SetAllowLan(ctx context.Context, enable bool) error {
+	return c.PatchConfig(ctx, map[string]bool{"allow-lan": enable})
+}
+
+func (c *Client) SetSniffing(ctx context.Context, enable bool) error {
+	return c.PatchConfig(ctx, map[string]bool{"sniffing": enable})
+}
+
+func (c *Client) SetTCPConcurrent(ctx context.Context, enable bool) error {
+	return c.PatchConfig(ctx, map[string]bool{"tcp-concurrent": enable})
+}
+
+func (c *Client) SetLogLevel(ctx context.Context, level string) error {
+	return c.PatchConfig(ctx, map[string]string{"log-level": level})
+}
+
+func (c *Client) FlushFakeIP(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/cache/fakeip/flush", nil, nil)
+}
+
+func (c *Client) FlushDNS(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/cache/dns/flush", nil, nil)
+}
+
+func (c *Client) UpdateGeo(ctx context.Context) error {
+	return c.do(ctx, http.MethodPost, "/configs/geo", nil, nil)
 }
 
 func (c *Client) PutConfig(ctx context.Context, payload []byte) error {
