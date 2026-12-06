@@ -153,6 +153,7 @@
     inactiveBlend=163,151,139
     inactiveForeground=163,151,139
   '';
+  warmAmberColorsFile = pkgs.writeText "WarmAmberDark.colors" warmAmberColors;
 in {
   # 禁止 KDE 恢复上次 session（避免启动时自动打开设置/文件/终端等窗口）
   xdg.configFile."ksmserverrc".text = ''
@@ -160,15 +161,15 @@ in {
     loginMode=emptySession
   '';
 
-  xdg.dataFile."color-schemes/WarmAmberDark.colors".text = warmAmberColors;
+  xdg.dataFile."color-schemes/WarmAmberDark.colors".source = warmAmberColorsFile;
 
   # 通过 kwriteconfig6 写入可编辑的 KDE/KWin 样式与布局配置，
   # 保留系统设置可修改能力且不破坏现有 KScreen 与面板插件 ID。
-  home.activation.configureKdeAppearance = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+  home.activation.configureKdeAppearance = lib.hm.dag.entryAfter [ "linkGeneration" ] ''
     mkdir -p "$HOME/.config"
 
     # 同步 WarmAmberDark 配色至 kdeglobals（无图形会话时也能生效）
-    _scheme="$HOME/.local/share/color-schemes/WarmAmberDark.colors"
+    _scheme="${warmAmberColorsFile}"
     if [ -r "$_scheme" ]; then
       _group=""
       while IFS= read -r _line; do
