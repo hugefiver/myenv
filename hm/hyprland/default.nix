@@ -7,31 +7,35 @@
 
     bar = {
       location = "top";
-      scale = 0.9;
-      "inset-edge" = 2.0;
-      "inset-ends" = 6.0;
+      scale = 0.92;
+      "inset-edge" = 6.0;
+      "inset-ends" = 12.0;
       padding = 0.0;
       "padding-ends" = 0.0;
-      "module-gap" = 0.25;
+      "module-gap" = 0.35;
       bg = "bg-surface";
       "background-opacity" = 0;
       "border-location" = "none";
       rounding = "none";
       shadow = "none";
       "button-variant" = "block-prefix";
-      "button-bg-opacity" = 78;
+      "button-bg-opacity" = 82;
       "button-icon-size" = 0.9;
-      "button-label-size" = 0.9;
+      "button-label-size" = 0.92;
       "button-label-weight" = "semibold";
       "button-rounding" = "full";
       "button-border-location" = "all";
       "button-border-width" = 1;
+      "button-group-border-location" = "all";
+      "button-group-border-width" = 1;
+      "button-group-padding" = 0.2;
+      "button-group-module-gap" = 0.3;
       "button-group-background" = "bg-surface";
-      "button-group-opacity" = 78;
+      "button-group-opacity" = 82;
       "button-group-border-color" = "border-accent";
       "button-group-rounding" = "full";
       "dropdown-shadow" = true;
-      "dropdown-opacity" = 100;
+      "dropdown-opacity" = 96;
       "dropdown-autohide" = true;
       "dropdown-freeze-label" = true;
 
@@ -60,21 +64,21 @@
           show = true;
           left = [ "hyprland-workspaces" ];
           center = [];
-          right = [];
+          right = [ "clock" ];
         }
       ];
     };
 
     styling = {
       scale = 1.0;
-      rounding = "sm";
+      rounding = "md";
       "theme-provider" = "wayle";
       palette = {
-        bg = "#141420";
+        bg = "#1c1916";
         surface = "#2a2520";
-        elevated = "#332d26";
+        elevated = "#352f28";
         fg = "#e6ddd4";
-        "fg-muted" = "#968b80";
+        "fg-muted" = "#a3978b";
         primary = "#dba86b";
         red = "#f28b82";
         yellow = "#dba86b";
@@ -157,7 +161,7 @@
         "poll-interval-ms" = 5000;
         format = "RAM {{ percent }}%";
         "icon-show" = false;
-        "label-color" = "red";
+        "label-color" = "fg";
       };
 
       media = {

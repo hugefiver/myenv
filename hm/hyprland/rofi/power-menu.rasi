@@ -1,11 +1,11 @@
 @theme "/dev/null"
 
 * {
-  bg: rgba(30, 27, 24, 0.95);
+  bg: rgba(28, 25, 22, 0.94);
   fg: #e6ddd4;
-  selected: rgba(219, 168, 107, 0.18);
-  selected-border: rgba(219, 168, 107, 0.4);
-  border-clr: rgba(219, 175, 110, 0.10);
+  selected: rgba(219, 168, 107, 0.20);
+  selected-border: rgba(219, 168, 107, 0.45);
+  border-clr: rgba(219, 175, 110, 0.18);
   background-color: transparent;
   text-color: @fg;
   font: "Noto Sans 12";
@@ -21,9 +21,9 @@ configuration {
 window {
   location: northeast;
   anchor: northeast;
-  x-offset: -8;
-  y-offset: 4;
-  width: 160px;
+  x-offset: -12;
+  y-offset: 8;
+  width: 172px;
   border: 1px;
   border-color: @border-clr;
   border-radius: 12px;

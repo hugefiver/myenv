@@ -9,27 +9,29 @@ show_age_threshold = 60
 word_wrap = yes
 ignore_newline = no
 follow = mouse
-width = (340, 440)
-height = 280
+width = (320, 420)
+height = (0, 280)
 origin = top-right
-offset = 16x16
-corner_radius = 14
+offset = (12, 12)
+gap_size = 8
+corner_radius = 12
 frame_width = 1
-frame_color = "rgba(219, 175, 110, 10)"
+frame_color = "#dba86b44"
 separator_color = frame
 padding = 14
-horizontal_padding = 14
+horizontal_padding = 16
 text_icon_padding = 12
 transparency = 0
-background = "#2a2520ee"
+background = "#2a2520e8"
 foreground = "#e6ddd4"
+highlight = "#dba86b"
 progress_bar = true
-progress_bar_height = 8
-progress_bar_corner_radius = 4
+progress_bar_height = 6
+progress_bar_corner_radius = 3
 progress_bar_frame_width = 0
 progress_bar_min_width = 120
 progress_bar_max_width = 240
-notification_limit = 8
+notification_limit = 6
 stack_duplicates = true
 browser = firefox
 mouse_left_click = close_current
@@ -37,19 +39,19 @@ mouse_middle_click = do_action, close_current
 mouse_right_click = close_all
 
 [urgency_low]
-background = "#2a2520ee"
-foreground = "#968b80"
-frame_color = "rgba(219, 175, 110, 10)"
+background = "#2a2520e4"
+foreground = "#a3978b"
+frame_color = "#dba86b33"
 timeout = 4
 
 [urgency_normal]
-background = "#2a2520ee"
+background = "#2a2520ec"
 foreground = "#e6ddd4"
-frame_color = "#dba86b"
+frame_color = "#dba86bcc"
 timeout = 6
 
 [urgency_critical]
-background = "#2a2520ee"
-foreground = "#fcd34d"
+background = "#2a2520f2"
+foreground = "#faf4ee"
 frame_color = "#f28b82"
 timeout = 0

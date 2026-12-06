@@ -3,11 +3,11 @@
   "layer": "top",
   "position": "top",
   "output": "DVI-I-1",
-  "height": 24,
-  "margin-top": 2,
-  "margin-left": 8,
-  "margin-right": 8,
-  "spacing": 4,
+  "height": 28,
+  "margin-top": 6,
+  "margin-left": 12,
+  "margin-right": 12,
+  "spacing": 6,
   "modules-left": ["custom/launcher", "hyprland/workspaces", "hyprland/window"],
   "modules-center": ["clock"],
   "modules-right": ["group/hardware", "group/status", "bluetooth", "tray", "custom/power"],
@@ -44,7 +44,7 @@
       "weeks-pos": "right",
       "on-scroll": 1,
       "format": {
-        "today": "<span color='#f38ba8'><b>{}</b></span>"
+        "today": "<span color='#dba86b'><b>{}</b></span>"
       }
     }
   },
@@ -140,22 +140,27 @@
   "layer": "top",
   "position": "top",
   "output": "DVI-I-2",
-  "height": 24,
-  "margin-top": 2,
-  "margin-left": 8,
-  "margin-right": 8,
-  "spacing": 4,
+  "height": 28,
+  "margin-top": 6,
+  "margin-left": 12,
+  "margin-right": 12,
+  "spacing": 6,
   "modules-left": ["hyprland/workspaces"],
   "modules-center": [],
-  "modules-right": [],
+  "modules-right": ["clock"],
 
   "hyprland/workspaces": {
     "disable-scroll": false,
     "all-outputs": false,
     "format": "{name}",
-"persistent-workspaces": {
-"desc:Dell Inc. DELL U2720QM FCV0DH3": [8, 9, 10]
+    "persistent-workspaces": {
+      "desc:Dell Inc. DELL U2720QM FCV0DH3": [8, 9, 10]
     }
+  },
+
+  "clock": {
+    "locale": "zh_CN.UTF-8",
+    "format": "󰥔 {:%H:%M}"
   }
 }
 ]
