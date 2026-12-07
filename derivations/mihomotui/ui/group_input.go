@@ -58,6 +58,7 @@ func (m *groupsModel) handleMouseWheel(ev tea.MouseWheelMsg) (tea.Cmd, string, b
 	target := m.paneAtX(ev.X)
 	if target == paneLeft {
 		rows := m.visibleRows()
+		prev := m.leftCursor
 		switch ev.Button {
 		case tea.MouseWheelUp:
 			if m.leftCursor > 0 {
@@ -67,6 +68,9 @@ func (m *groupsModel) handleMouseWheel(ev tea.MouseWheelMsg) (tea.Cmd, string, b
 			if m.leftCursor+1 < len(rows) {
 				m.leftCursor++
 			}
+		}
+		if m.leftCursor != prev {
+			m.rightCursor, m.rightScroll = 0, 0
 		}
 	} else {
 		nodes := m.visibleNodes()
@@ -89,13 +93,20 @@ func (m *groupsModel) handleMouseClick(ev tea.MouseClickMsg) (tea.Cmd, string, b
 	if ev.Button != tea.MouseLeft {
 		return nil, "", false
 	}
+	paneBorder := 1
+	if m.width < 46 {
+		paneBorder = 0
+	}
 	target := m.paneAtX(ev.X)
 	if target == paneLeft {
 		rows := m.visibleRows()
 		m.focus = paneLeft
-		// tab=0, frame border=1, header=2, pane border=3, rows start at y=4.
-		idx := m.leftScroll + (ev.Y - 4)
+		// tab=0, frame border=1, header=2, optional pane border, rows start at y=3+paneBorder.
+		idx := m.leftScroll + (ev.Y - (3 + paneBorder))
 		if idx >= 0 && idx < len(rows) {
+			if idx != m.leftCursor {
+				m.rightCursor, m.rightScroll = 0, 0
+			}
 			m.leftCursor = idx
 			m.normalizeCursors()
 		}
@@ -106,8 +117,8 @@ func (m *groupsModel) handleMouseClick(ev tea.MouseClickMsg) (tea.Cmd, string, b
 		return nil, "", false
 	}
 	m.focus = paneRight
-	// tab=0, frame border=1, header=2, pane border=3, right title=4, blank=5, nodes start at y=6.
-	idx := m.rightScroll + (ev.Y - 6)
+	// tab=0, frame border=1, header=2, optional pane border, right title, blank, nodes start at y=5+paneBorder.
+	idx := m.rightScroll + (ev.Y - (5 + paneBorder))
 	if idx >= 0 && idx < len(nodes) {
 		m.rightCursor = idx
 		m.normalizeCursors()
@@ -198,6 +209,7 @@ func (m *groupsModel) handleLeftKey(key tea.KeyPressMsg) (tea.Cmd, string, bool)
 	if !validIndex(m.leftCursor, len(rows)) {
 		m.leftCursor = 0
 	}
+	prev := m.leftCursor
 	switch key.String() {
 	case "up", "k":
 		if m.leftCursor > 0 {
@@ -228,6 +240,9 @@ func (m *groupsModel) handleLeftKey(key tea.KeyPressMsg) (tea.Cmd, string, bool)
 			return nil, "selector group cannot be unfixed", false
 		}
 		return m.unfixGroup(row.name), "unfixing " + row.name, false
+	}
+	if m.leftCursor != prev {
+		m.rightCursor, m.rightScroll = 0, 0
 	}
 	return nil, "", false
 }

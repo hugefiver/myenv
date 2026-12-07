@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"mihomotui/internal/termtext"
 	"mihomotui/profiles"
@@ -122,12 +121,13 @@ func (m *profilesModel) handlePreviewKey(key tea.KeyPressMsg) (tea.Cmd, string, 
 }
 
 func (m *profilesModel) previewViewHeight() int {
-	h := m.height - 6
+	headerLines := 3
 	if len(m.previewLogs) > 0 {
-		h -= 2
+		headerLines = 4
 	}
-	if h < 3 {
-		h = 3
+	h := m.height - headerLines
+	if h < 1 {
+		h = 1
 	}
 	return h
 }
@@ -168,11 +168,14 @@ func (m *profilesModel) renderPreviewView() string {
 		end = len(m.previewLines)
 	}
 	for i := m.previewScroll; i < end; i++ {
+		if i > m.previewScroll {
+			b.WriteByte('\n')
+		}
 		lineNo := fmt.Sprintf("%4d ", i+1)
 		b.WriteString(renderTextLine(m.width,
 			segment(stMuted, lineNo),
 			segment(stBase, m.previewLines[i]),
-		) + "\n")
+		))
 	}
 	return b.String()
 }
@@ -416,15 +419,18 @@ func (m *profilesModel) editOverride(index int) (tea.Cmd, string, bool) {
 
 func (m *profilesModel) renderOverridesView() string {
 	var b strings.Builder
+	headerLines := 2
 	b.WriteString(m.renderSubHeader() + "\n")
 	if m.confirmDelOvID != "" {
 		b.WriteString(renderTextLine(m.width, segment(stErr, "CONFIRM DELETE OVERRIDE (y/d confirm, esc cancel)")) + "\n")
+		headerLines = 3
 	} else if entry, ok := m.entryAt(m.cursor); ok {
 		b.WriteString(renderTextLine(m.width,
 			segment(stMuted, "Target profile: "),
 			segment(stCyan, termtext.SingleLine(entry.Name)),
 			segment(stMuted, "   (b bind/unbind, space enable, g global/local, e edit)"),
 		) + "\n")
+		headerLines = 3
 	}
 	b.WriteString("\n")
 
@@ -455,9 +461,9 @@ func (m *profilesModel) renderOverridesView() string {
 		return b.String()
 	}
 
-	view := m.height - 6
-	if view < 3 {
-		view = 3
+	view := m.height - headerLines
+	if view < 1 {
+		view = 1
 	}
 	m.overrideScroll = clampScroll(m.overrideCursor, m.overrideScroll, view, len(m.overrides))
 	end := m.overrideScroll + view
@@ -468,12 +474,15 @@ func (m *profilesModel) renderOverridesView() string {
 
 	for i := m.overrideScroll; i < end; i++ {
 		ov := m.overrides[i]
+		selected := i == m.overrideCursor
 		cur, curStyle, nameStyle := "  ", stPlain, stPlain
-		if i == m.overrideCursor {
-			cur, curStyle = "\u25b8 ", stMark
-			nameStyle = lipgloss.NewStyle().Bold(true)
+		metaStyle := stMuted
+		if selected {
+			cur, curStyle = "\u25b8 ", stSelMark
+			nameStyle = stSelName
+			metaStyle = stBase
 		}
-		enabledMark, enabledStyle := "[ ] ", stMuted
+		enabledMark, enabledStyle := "[ ] ", metaStyle
 		if ov.Enabled {
 			enabledMark, enabledStyle = "[✓] ", stOK
 		}
@@ -481,7 +490,7 @@ func (m *profilesModel) renderOverridesView() string {
 		if ov.Kind == profiles.OverrideScript {
 			kindBadge, kindStyle = "SCRIPT", stWarn
 		}
-		scopeBadge, scopeStyle := "LOCAL ", stMuted
+		scopeBadge, scopeStyle := "LOCAL ", metaStyle
 		if ov.Global {
 			scopeBadge, scopeStyle = "GLOBAL", stOK
 		}
@@ -489,15 +498,23 @@ func (m *profilesModel) renderOverridesView() string {
 		if hasProfile && m.profileHasOverride(selectedProfile, ov.ID) {
 			bindTag = "  +bound"
 		}
-		b.WriteString(renderTextLine(m.width,
+		parts := []textSegment{
 			segment(curStyle, cur),
 			segment(enabledStyle, enabledMark),
 			segment(kindStyle, kindBadge+" "),
 			segment(scopeStyle, scopeBadge+" "),
 			segment(nameStyle, termtext.PadRight(ov.Name, 26)),
 			segment(stCyan, bindTag),
-			segment(stMuted, "  "+ov.File),
-		) + "\n")
+			segment(metaStyle, "  "+ov.File),
+		}
+		if i > m.overrideScroll {
+			b.WriteByte('\n')
+		}
+		if selected {
+			b.WriteString(renderHighlightedLine(m.width, colSelBg, parts...))
+		} else {
+			b.WriteString(renderTextLine(m.width, parts...))
+		}
 	}
 	return b.String()
 }

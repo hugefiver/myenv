@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
@@ -542,9 +541,36 @@ func (m *profilesModel) View() string {
 		return output.String()
 	}
 
-	listHeight := m.height - 8
-	if listHeight < 3 {
-		listHeight = 3
+	var detailLines []string
+	if entry, ok := m.entryAt(m.cursor); ok {
+		detailLines = append(detailLines, renderTextLine(m.width, segment(stMuted, "file: "), segment(stBase, entry.File)))
+		if entry.Kind == profiles.KindURL {
+			detailLines = append(detailLines, renderTextLine(m.width, segment(stMuted, "url:  "), segment(stBase, entry.URL)))
+		}
+		if entry.Subscription != nil {
+			sub := &api.SubscriptionInfo{
+				Upload:   entry.Subscription.Upload,
+				Download: entry.Subscription.Download,
+				Total:    entry.Subscription.Total,
+				Expire:   entry.Subscription.Expire,
+			}
+			if summary := formatSubscriptionSummary(sub); summary != "" {
+				detailLines = append(detailLines, renderTextLine(m.width, segment(stMuted, "sub:  "), segment(stCyan, summary)))
+			}
+		}
+		if ovSummary := m.overrideSummaryFor(entry); ovSummary != "" {
+			detailLines = append(detailLines, renderTextLine(m.width, segment(stMuted, "hook: "), segment(stOK, ovSummary)))
+		}
+		detailLines = append(detailLines, renderTextLine(m.width, segment(stMuted, "time: "), segment(stMuted, entry.UpdatedAt.Format("2006-01-02 15:04:05"))))
+	}
+
+	reservedLines := 2
+	if len(detailLines) > 0 {
+		reservedLines += 1 + len(detailLines)
+	}
+	listHeight := m.height - reservedLines
+	if listHeight < 1 {
+		listHeight = 1
 	}
 	m.scroll = clampScroll(m.cursor, m.scroll, listHeight, len(m.entries))
 	end := m.scroll + listHeight
@@ -557,21 +583,22 @@ func (m *profilesModel) View() string {
 	}
 	for i := m.scroll; i < end; i++ {
 		entry := m.entries[i]
+		selected := i == m.cursor
 		cursor := "  "
 		cursorStyle := stPlain
-		if i == m.cursor {
-			cursor, cursorStyle = "\u25b8 ", stMark
+		nameStyle := stPlain
+		dateStyle := stMuted
+		if selected {
+			cursor, cursorStyle = "\u25b8 ", stSelMark
+			nameStyle = stSelName
+			dateStyle = stBase
 		}
 		active, activeStyle := " ", stPlain
 		if entry.ID == m.activeID {
 			active, activeStyle = "●", stMark
 		}
 		name := termtext.PadRight(entry.Name, nameWidth)
-		nameStyle := stPlain
-		if i == m.cursor {
-			nameStyle = lipgloss.NewStyle().Bold(true)
-		}
-		output.WriteString(renderTextLine(m.width,
+		parts := []textSegment{
 			segment(cursorStyle, cursor),
 			segment(activeStyle, active),
 			segment(stPlain, " "),
@@ -579,31 +606,21 @@ func (m *profilesModel) View() string {
 			segment(stPlain, " "),
 			segment(nameStyle, name),
 			segment(stPlain, " "),
-			segment(stMuted, entry.UpdatedAt.Format("2006-01-02")),
-		) + "\n")
+			segment(dateStyle, entry.UpdatedAt.Format("2006-01-02")),
+		}
+		if i > m.scroll {
+			output.WriteByte('\n')
+		}
+		if selected {
+			output.WriteString(renderHighlightedLine(m.width, colSelBg, parts...))
+		} else {
+			output.WriteString(renderTextLine(m.width, parts...))
+		}
 	}
 
-	output.WriteString("\n")
-	if entry, ok := m.entryAt(m.cursor); ok {
-		output.WriteString(renderTextLine(m.width, segment(stMuted, "file: "), segment(stBase, entry.File)) + "\n")
-		if entry.Kind == profiles.KindURL {
-			output.WriteString(renderTextLine(m.width, segment(stMuted, "url:  "), segment(stBase, entry.URL)) + "\n")
-		}
-		if entry.Subscription != nil {
-			sub := &api.SubscriptionInfo{
-				Upload:   entry.Subscription.Upload,
-				Download: entry.Subscription.Download,
-				Total:    entry.Subscription.Total,
-				Expire:   entry.Subscription.Expire,
-			}
-			if summary := formatSubscriptionSummary(sub); summary != "" {
-				output.WriteString(renderTextLine(m.width, segment(stMuted, "sub:  "), segment(stCyan, summary)) + "\n")
-			}
-		}
-		if ovSummary := m.overrideSummaryFor(entry); ovSummary != "" {
-			output.WriteString(renderTextLine(m.width, segment(stMuted, "hook: "), segment(stOK, ovSummary)) + "\n")
-		}
-		output.WriteString(renderTextLine(m.width, segment(stMuted, "time: "), segment(stMuted, entry.UpdatedAt.Format("2006-01-02 15:04:05"))) + "\n")
+	if len(detailLines) > 0 {
+		output.WriteString("\n\n")
+		output.WriteString(strings.Join(detailLines, "\n"))
 	}
 	return output.String()
 }

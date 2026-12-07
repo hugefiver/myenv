@@ -8,7 +8,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
@@ -555,9 +554,9 @@ func (m *connsModel) View() string {
 
 	detailLines := 0
 	if m.showDetail && len(rows) > 0 && m.cursor < len(rows) {
-		detailLines = 8
+		detailLines = 6
 	}
-	view := m.height - 4 - detailLines
+	view := m.height - 3 - detailLines
 	if view <= 0 {
 		view = 1
 	}
@@ -568,33 +567,46 @@ func (m *connsModel) View() string {
 	}
 	for i := m.scroll; i < end; i++ {
 		r := rows[i]
+		selected := i == m.cursor
 		marker := "  "
 		markerStyle := stPlain
 		rowStyle := stPlain
-		if i == m.cursor {
-			marker, markerStyle = "▸ ", stMark
-			rowStyle = lipgloss.NewStyle().Bold(true)
+		netStyle := stMuted
+		updnStyle := stMuted
+		if selected {
+			marker, markerStyle = "▸ ", stSelMark
+			rowStyle = stSelName
+			netStyle = stBase
+			updnStyle = stBase
 		}
-		b.WriteString(renderTextLine(m.width,
+		parts := []textSegment{
 			segment(markerStyle, marker),
 			segment(rowStyle, termtext.PadRight(r.target, 36)),
-			segment(stMuted, termtext.PadRight(r.network, 5)),
+			segment(netStyle, termtext.PadRight(r.network, 5)),
 			segment(stCyan, termtext.PadRight(r.rule, 14)),
 			segment(stPlain, termtext.PadRight(r.chain, 24)),
-			segment(stMuted, termtext.PadRight("↑"+humanBytes(r.up)+" ↓"+humanBytes(r.down), 16)),
+			segment(updnStyle, termtext.PadRight("↑"+humanBytes(r.up)+" ↓"+humanBytes(r.down), 16)),
 			segment(stOK, "↑"+humanBytes(r.upRate)+"/s ↓"+humanBytes(r.downRate)+"/s"),
-		) + "\n")
+		}
+		if i > m.scroll {
+			b.WriteByte('\n')
+		}
+		if selected {
+			b.WriteString(renderHighlightedLine(m.width, colSelBg, parts...))
+		} else {
+			b.WriteString(renderTextLine(m.width, parts...))
+		}
 	}
 	if len(rows) == 0 {
 		if m.search != "" {
-			b.WriteString(stMuted.Render("no matching connections"))
+			b.WriteString(renderTextLine(m.width, segment(stMuted, "no matching connections")))
 		} else {
-			b.WriteString(stMuted.Render("no connections"))
+			b.WriteString(renderTextLine(m.width, segment(stMuted, "no connections")))
 		}
 	}
 	if m.showDetail && len(rows) > 0 && m.cursor < len(rows) {
 		r := rows[m.cursor]
-		b.WriteString("\n")
+		b.WriteString("\n\n")
 		b.WriteString(renderTextLine(m.width, segment(stTitle, "Detail"), segment(stMuted, "  id="+r.id+"  start="+r.start)) + "\n")
 		b.WriteString(renderTextLine(m.width,
 			segment(stMuted, "src:  "), segment(stBase, r.source),
@@ -635,7 +647,7 @@ func (m *connsModel) View() string {
 		}
 		b.WriteString(renderTextLine(m.width,
 			segment(stMuted, "proc: "), segment(stBase, proc),
-		) + "\n")
+		))
 	}
 	return b.String()
 }

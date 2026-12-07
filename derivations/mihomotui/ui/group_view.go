@@ -72,36 +72,40 @@ func (m *groupsModel) leftPaneWidth() int {
 }
 
 func (m *groupsModel) renderSplit(header string) string {
-	availableHeight := m.height - lipgloss.Height(header) - 1
-	if availableHeight < 5 {
-		availableHeight = 5
+	availableHeight := m.height - lipgloss.Height(header)
+	if availableHeight < 1 {
+		availableHeight = 1
 	}
 	width := m.width
-	if width < 46 {
+	paneFrameW := stPane.GetHorizontalFrameSize()
+	paneFrameH := stPane.GetVerticalFrameSize()
+	if width < 46 || availableHeight < paneFrameH+1 {
 		if m.focus == paneRight {
-			return m.renderRight(width, availableHeight)
+			return fitLines(m.renderRight(width, availableHeight), availableHeight)
 		}
-		return m.renderLeft(width, availableHeight)
+		return fitLines(m.renderLeft(width, availableHeight), availableHeight)
 	}
 	leftWidth := m.leftPaneWidth()
-	rightWidth := width - leftWidth - 2
-	if rightWidth < 20 {
-		rightWidth = 20
+	rightWidth := width - leftWidth
+	leftInnerW := leftWidth - paneFrameW
+	if leftInnerW < 1 {
+		leftInnerW = 1
 	}
-	innerHeight := availableHeight - 2
-	if innerHeight < 3 {
-		innerHeight = 3
+	rightInnerW := rightWidth - paneFrameW
+	if rightInnerW < 1 {
+		rightInnerW = 1
 	}
-	left := m.renderLeft(leftWidth-4, innerHeight)
-	right := m.renderRight(rightWidth-4, innerHeight)
+	innerHeight := availableHeight - paneFrameH
+	left := fitLines(m.renderLeft(leftInnerW, innerHeight), innerHeight)
+	right := fitLines(m.renderRight(rightInnerW, innerHeight), innerHeight)
 	leftStyle, rightStyle := stPane, stPane
 	if m.focus == paneLeft {
 		leftStyle = stPaneA
 	} else {
 		rightStyle = stPaneA
 	}
-	leftBox := leftStyle.Width(leftWidth - 2).Height(innerHeight).Render(left)
-	rightBox := rightStyle.Width(rightWidth - 2).Height(innerHeight).Render(right)
+	leftBox := leftStyle.Width(leftWidth).Height(availableHeight).MaxWidth(leftWidth).MaxHeight(availableHeight).Render(left)
+	rightBox := rightStyle.Width(rightWidth).Height(availableHeight).MaxWidth(rightWidth).MaxHeight(availableHeight).Render(right)
 	return lipgloss.JoinHorizontal(lipgloss.Top, leftBox, rightBox)
 }
 
@@ -109,7 +113,7 @@ func (m *groupsModel) renderLeft(width, height int) string {
 	rows := m.visibleRows()
 	if len(rows) == 0 {
 		m.leftCursor, m.leftScroll, m.rightCursor, m.rightScroll = 0, 0, 0, 0
-		return stMuted.Render("no groups")
+		return renderTextLine(width, segment(stMuted, "no groups"))
 	}
 	if !validIndex(m.leftCursor, len(rows)) {
 		m.leftCursor = 0
@@ -119,46 +123,75 @@ func (m *groupsModel) renderLeft(width, height int) string {
 	if end > len(rows) {
 		end = len(rows)
 	}
-	var output strings.Builder
+	lines := make([]string, 0, end-m.leftScroll)
 	for index := m.leftScroll; index < end; index++ {
 		row := rows[index]
+		selected := index == m.leftCursor
+		focused := selected && m.focus == paneLeft
 		cursor := "  "
 		cursorStyle := stPlain
-		if index == m.leftCursor {
-			cursor, cursorStyle = "▸ ", stMark
-		}
-		name := termtext.Truncate(row.name, width)
 		nameStyle := stPlain
-		if index == m.leftCursor {
-			nameStyle = lipgloss.NewStyle().Bold(true)
+		metaStyle := stMuted
+		if focused {
+			cursor, cursorStyle = "▸ ", stSelMark
+			nameStyle = stSelName
+			metaStyle = stBase
+		} else if selected {
+			cursor, cursorStyle = "▸ ", stSelMarkDim
+			nameStyle = stSelNameDim
 		}
 		latency := ""
-		latencyStyle := stMuted
+		latencyStyle := metaStyle
 		if delay, ok := m.delay[row.name]; ok && delay > 0 {
 			latency = "  " + itoaMs(delay)
 			latencyStyle = delayStyle(delay)
 		}
 		typeText := "[" + termtext.Truncate(shortType(row.typ), width) + "] "
-		nameWidth := width - termtext.Width(cursor) - termtext.Width(typeText) -
-			termtext.Width(" → ") - termtext.Width(row.now) - termtext.Width(latency)
-		name = termtext.Truncate(row.name, nameWidth)
-		output.WriteString(renderTextLine(width,
+		rem := width - termtext.Width(cursor) - termtext.Width(typeText) -
+			termtext.Width(" → ") - termtext.Width(latency)
+		name := row.name
+		now := row.now
+		if rem > 0 {
+			rawNameW := termtext.Width(row.name)
+			rawNowW := termtext.Width(row.now)
+			if rawNameW+rawNowW > rem {
+				minName := rem / 2
+				if minName < 8 && rem >= 12 {
+					minName = 8
+				}
+				nameAlloc := min(rawNameW, max(minName, rem-rawNowW))
+				nowAlloc := rem - nameAlloc
+				name = termtext.Truncate(row.name, nameAlloc)
+				now = termtext.Truncate(row.now, nowAlloc)
+			}
+		} else {
+			name = termtext.Truncate(row.name, width)
+			now = termtext.Truncate(row.now, width)
+		}
+		parts := []textSegment{
 			segment(cursorStyle, cursor),
-			segment(stMuted, typeText),
+			segment(metaStyle, typeText),
 			segment(nameStyle, name),
-			segment(stMuted, " → "),
-			segment(stOK, termtext.Truncate(row.now, width)),
+			segment(metaStyle, " → "),
+			segment(stOK, now),
 			segment(latencyStyle, latency),
-		) + "\n")
+		}
+		if focused {
+			lines = append(lines, renderHighlightedLine(width, colSelBg, parts...))
+		} else if selected {
+			lines = append(lines, renderHighlightedLine(width, colSelBgDim, parts...))
+		} else {
+			lines = append(lines, renderTextLine(width, parts...))
+		}
 	}
-	return output.String()
+	return strings.Join(lines, "\n")
 }
 
 func (m *groupsModel) renderRight(width, height int) string {
 	group := m.currentGroup()
 	if group == nil {
 		m.rightCursor, m.rightScroll = 0, 0
-		return stMuted.Render("no group selected")
+		return renderTextLine(width, segment(stMuted, "no group selected"))
 	}
 	nodes := m.visibleNodes()
 	headerParts := []textSegment{
@@ -176,7 +209,7 @@ func (m *groupsModel) renderRight(width, height int) string {
 	}
 	if len(nodes) == 0 {
 		m.rightCursor, m.rightScroll = 0, 0
-		return header + "\n\n" + stMuted.Render("no nodes")
+		return header + "\n\n" + renderTextLine(width, segment(stMuted, "no nodes"))
 	}
 	if !validIndex(m.rightCursor, len(nodes)) {
 		m.rightCursor = 0
@@ -190,24 +223,29 @@ func (m *groupsModel) renderRight(width, height int) string {
 	if nameWidth < 10 {
 		nameWidth = 10
 	}
-	var output strings.Builder
-	output.WriteString(header + "\n\n")
+	lines := make([]string, 0, 2+end-m.rightScroll)
+	lines = append(lines, header, "")
 	for index := m.rightScroll; index < end; index++ {
 		node := nodes[index]
+		selected := index == m.rightCursor
+		focused := selected && m.focus == paneRight
 		cursor := "  "
 		cursorStyle := stPlain
-		if index == m.rightCursor {
-			cursor, cursorStyle = "▸ ", stMark
+		displayStyle := stPlain
+		typeStyle := stMuted
+		if focused {
+			cursor, cursorStyle = "▸ ", stSelMark
+			displayStyle = stSelName
+			typeStyle = stBase
+		} else if selected {
+			cursor, cursorStyle = "▸ ", stSelMarkDim
+			displayStyle = stSelNameDim
 		}
 		marker, markerStyle := "  ", stPlain
 		if node == group.Now {
 			marker, markerStyle = "● ", stOK
 		}
 		display := termtext.PadRight(node, nameWidth)
-		displayStyle := stPlain
-		if index == m.rightCursor {
-			displayStyle = lipgloss.NewStyle().Bold(true)
-		}
 		proxyType := ""
 		if proxy, ok := m.all[node]; ok {
 			proxyType = proxy.Type
@@ -220,17 +258,24 @@ func (m *groupsModel) renderRight(width, height int) string {
 				latency, latencyStyle = itoaMs(delay), delayStyle(delay)
 			}
 		}
-		output.WriteString(renderTextLine(width,
+		parts := []textSegment{
 			segment(cursorStyle, cursor),
 			segment(markerStyle, marker),
 			segment(displayStyle, display),
 			segment(stPlain, " "),
-			segment(stMuted, termtext.PadRight(proxyType, 12)),
+			segment(typeStyle, termtext.PadRight(proxyType, 12)),
 			segment(stPlain, " "),
 			segment(latencyStyle, latency),
-		) + "\n")
+		}
+		if focused {
+			lines = append(lines, renderHighlightedLine(width, colSelBg, parts...))
+		} else if selected {
+			lines = append(lines, renderHighlightedLine(width, colSelBgDim, parts...))
+		} else {
+			lines = append(lines, renderTextLine(width, parts...))
+		}
 	}
-	return output.String()
+	return strings.Join(lines, "\n")
 }
 
 func itoaMs(delay int) string {

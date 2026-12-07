@@ -190,28 +190,30 @@ func (a *App) activeHelpMode() string {
 	return ""
 }
 
-func (a *App) bodyDims() (int, int) {
-	width := a.width
+func (a *App) layoutDims() (width, bodyHeight, innerW, innerH int) {
+	width = a.width
 	if width < 1 {
 		width = 1
 	}
-	top := renderTabs(a.active, width, a.topBarSummary())
-	help := renderHelp(width, "x")
-	statusText, statusErr := a.statusLine()
-	status := renderStatus(width, statusText, statusErr)
-	bh := a.height - lipgloss.Height(top) - lipgloss.Height(help) - lipgloss.Height(status)
-	if bh < 1 {
-		bh = 1
+	const chromeLines = 3 // top tab bar + status bar + help bar
+	bodyHeight = a.height - chromeLines
+	if bodyHeight < 1 {
+		bodyHeight = 1
 	}
-	bw := width - 4
-	if bw < 1 {
-		bw = 1
+	innerW = width - stFrame.GetHorizontalFrameSize()
+	if innerW < 1 {
+		innerW = 1
 	}
-	innerH := bh - 2
+	innerH = bodyHeight - stFrame.GetVerticalFrameSize()
 	if innerH < 1 {
 		innerH = 1
 	}
-	return bw, innerH
+	return width, bodyHeight, innerW, innerH
+}
+
+func (a *App) bodyDims() (int, int) {
+	_, _, innerW, innerH := a.layoutDims()
+	return innerW, innerH
 }
 
 func (a *App) View() tea.View {
@@ -225,23 +227,12 @@ func (a *App) renderView() string {
 	if a.width <= 0 {
 		return "loading..."
 	}
-	width := a.width
+	width, bodyHeight, innerW, innerH := a.layoutDims()
 	top := renderTabs(a.active, width, a.topBarSummary())
 	help := renderHelp(width, helpFor(a.active, a.activeHelpMode()))
 	statusText, statusErr := a.statusLine()
 	status := renderStatus(width, statusText, statusErr)
-	bodyHeight := a.height - lipgloss.Height(top) - lipgloss.Height(help) - lipgloss.Height(status)
-	if bodyHeight < 3 {
-		bodyHeight = 3
-	}
-	innerW := width - 4
-	if innerW < 1 {
-		innerW = 1
-	}
-	innerH := bodyHeight - 2
-	if innerH < 1 {
-		innerH = 1
-	}
+
 	a.groups.width, a.groups.height = innerW, innerH
 	a.proxies.width, a.proxies.height = innerW, innerH
 	a.conns.width, a.conns.height = innerW, innerH
@@ -270,14 +261,15 @@ func (a *App) renderView() string {
 	case tabConfig:
 		body = a.config.View()
 	}
-	frameWidth := width - 2
-	if frameWidth < 1 {
-		frameWidth = 1
+
+	if a.height > 0 && a.height < 4 {
+		return fitLines(strings.Join([]string{top, status, help}, "\n"), a.height)
 	}
-	frameHeight := bodyHeight - 2
-	if frameHeight < 1 {
-		frameHeight = 1
+	var bodyBox string
+	if bodyHeight < stFrame.GetVerticalFrameSize()+1 || width <= stFrame.GetHorizontalFrameSize() {
+		bodyBox = lipgloss.NewStyle().Width(width).Height(bodyHeight).MaxWidth(width).MaxHeight(bodyHeight).Render(fitLines(body, bodyHeight))
+	} else {
+		bodyBox = stFrame.Width(width).Height(bodyHeight).MaxWidth(width).MaxHeight(bodyHeight).Render(fitLines(body, innerH))
 	}
-	bodyBox := stFrame.Width(frameWidth).Height(frameHeight).Render(body)
 	return strings.Join([]string{top, bodyBox, status, help}, "\n")
 }

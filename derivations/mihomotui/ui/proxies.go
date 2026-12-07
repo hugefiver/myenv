@@ -9,7 +9,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
@@ -527,7 +526,7 @@ func (m *proxiesModel) View() string {
 		return b.String()
 	}
 
-	view := m.height - headerLines - 1
+	view := m.height - headerLines
 	if view < 1 {
 		view = 1
 	}
@@ -538,27 +537,60 @@ func (m *proxiesModel) View() string {
 	}
 	for i := m.scroll; i < end; i++ {
 		r := rows[i]
+		selected := i == m.cursor
 		cur := "  "
 		curStyle := stPlain
 		nameStyle := stPlain
-		if i == m.cursor {
-			cur, curStyle = "▸ ", stMark
-			nameStyle = lipgloss.NewStyle().Bold(true)
+		typeStyle := stMuted
+		if selected {
+			cur, curStyle = "▸ ", stSelMark
+			nameStyle = stSelName
+			typeStyle = stBase
+		}
+		typePart := "  [" + r.typ + "]"
+		provPart := ""
+		if r.provider != "" {
+			provPart = "  @" + termtext.SingleLine(r.provider)
+		}
+		delayPart := ""
+		delaySegStyle := stPlain
+		if r.delay > 0 {
+			delayPart = "  " + itoaMs(r.delay)
+			delaySegStyle = delayStyle(r.delay)
+		} else if r.delay < 0 {
+			delayPart = "  timeout"
+			delaySegStyle = stErr
+		}
+		nameText := r.name
+		if m.width > 0 {
+			suffixW := termtext.Width(typePart) + termtext.Width(provPart) + termtext.Width(delayPart)
+			nameMax := m.width - termtext.Width(cur) - suffixW
+			if nameMax < 12 && m.width > 16 {
+				nameMax = min(12, m.width-termtext.Width(cur))
+			}
+			if nameMax > 0 {
+				nameText = termtext.Truncate(r.name, nameMax)
+			}
 		}
 		parts := []textSegment{
 			segment(curStyle, cur),
-			segment(nameStyle, termtext.Truncate(r.name, m.width)),
-			segment(stMuted, "  ["+termtext.Truncate(r.typ, m.width)+"]"),
+			segment(nameStyle, nameText),
+			segment(typeStyle, typePart),
 		}
-		if r.provider != "" {
-			parts = append(parts, segment(stCyan, "  @"+termtext.Truncate(termtext.SingleLine(r.provider), m.width)))
+		if provPart != "" {
+			parts = append(parts, segment(stCyan, provPart))
 		}
-		if r.delay > 0 {
-			parts = append(parts, segment(delayStyle(r.delay), "  "+itoaMs(r.delay)))
-		} else if r.delay < 0 {
-			parts = append(parts, segment(stErr, "  timeout"))
+		if delayPart != "" {
+			parts = append(parts, segment(delaySegStyle, delayPart))
 		}
-		b.WriteString(renderTextLine(m.width, parts...) + "\n")
+		if i > m.scroll {
+			b.WriteByte('\n')
+		}
+		if selected {
+			b.WriteString(renderHighlightedLine(m.width, colSelBg, parts...))
+		} else {
+			b.WriteString(renderTextLine(m.width, parts...))
+		}
 	}
 	return b.String()
 }

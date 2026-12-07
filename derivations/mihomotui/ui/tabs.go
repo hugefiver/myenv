@@ -68,14 +68,14 @@ func renderTabs(active tab, width int, summary string) string {
 		sumW := termtext.Width(summaryLabel)
 		if gap := width - used - sumW; gap >= 2 {
 			cells = append(cells, segment(stTabIdle, strings.Repeat(" ", gap)))
-			cells = append(cells, segment(stCyan, summaryLabel))
+			cells = append(cells, segment(stTabSummary, summaryLabel))
 		}
 	}
-	return stTabBar.Width(width).Render(renderTextLine(width, cells...))
+	return stTabBar.Width(width).MaxWidth(width).MaxHeight(1).Render(renderTextLine(width, cells...))
 }
 
 func renderStatus(width int, status string, isErr bool) string {
-	if width <= 2 {
+	if width <= 0 {
 		return ""
 	}
 	st := stStatus
@@ -85,15 +85,18 @@ func renderStatus(width int, status string, isErr bool) string {
 	if status == "" {
 		status = " "
 	}
-	contentWidth := width - 2
-	return st.Width(contentWidth).Render(renderTextLine(contentWidth, segment(stPlain, status)))
+	if width <= st.GetHorizontalFrameSize() {
+		return st.Padding(0, 0).Width(width).MaxWidth(width).MaxHeight(1).Render(renderTextLine(width, segment(stPlain, status)))
+	}
+	contentWidth := width - st.GetHorizontalFrameSize()
+	return st.Width(width).MaxWidth(width).MaxHeight(1).Render(renderTextLine(contentWidth, segment(stPlain, status)))
 }
 
 func renderHelp(width int, help string) string {
 	if width <= 0 {
 		return ""
 	}
-	return stHelp.Width(width).Render(renderTextLine(width, segment(stHelp, help)))
+	return stHelp.Width(width).MaxWidth(width).MaxHeight(1).Render(renderTextLine(width, segment(stHelp, help)))
 }
 
 func humanBytes(n int64) string {

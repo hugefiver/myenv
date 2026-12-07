@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"mihomotui/internal/termtext"
 	"mihomotui/profiles"
@@ -780,9 +779,9 @@ func (m *profilesModel) renderSettingsView() string {
 	}
 	globalPatch := m.globalSettings
 
-	view := m.height - 5
-	if view < 3 {
-		view = 3
+	view := m.height - 3
+	if view < 1 {
+		view = 1
 	}
 	m.settingsScroll = clampScroll(m.settingsCursor, m.settingsScroll, view, len(settingFields))
 	end := m.settingsScroll + view
@@ -792,15 +791,18 @@ func (m *profilesModel) renderSettingsView() string {
 
 	for i := m.settingsScroll; i < end; i++ {
 		field := settingFields[i]
+		selected := i == m.settingsCursor
 		cur, curStyle, labelStyle := "  ", stPlain, stPlain
-		if i == m.settingsCursor {
-			cur, curStyle = "\u25b8 ", stMark
-			labelStyle = lipgloss.NewStyle().Bold(true)
+		secStyle := stMuted
+		if selected {
+			cur, curStyle = "\u25b8 ", stSelMark
+			labelStyle = stSelName
+			secStyle = stBase
 		}
 		val, set := field.get(patch)
 		valStyle := stOK
 		if !set {
-			valStyle = stMuted
+			valStyle = secStyle
 			if !m.settingsGlobal && globalPatch != nil {
 				if gVal, gSet := field.get(globalPatch); gSet {
 					val = "(global: " + termtext.SingleLine(gVal) + ")"
@@ -813,12 +815,20 @@ func (m *profilesModel) renderSettingsView() string {
 		} else {
 			val = termtext.SingleLine(val)
 		}
-		b.WriteString(renderTextLine(m.width,
+		parts := []textSegment{
 			segment(curStyle, cur),
-			segment(stMuted, termtext.PadRight("["+field.section+"]", 10)),
+			segment(secStyle, termtext.PadRight("["+field.section+"]", 10)),
 			segment(labelStyle, termtext.PadRight(field.label, 26)),
 			segment(valStyle, val),
-		) + "\n")
+		}
+		if i > m.settingsScroll {
+			b.WriteByte('\n')
+		}
+		if selected {
+			b.WriteString(renderHighlightedLine(m.width, colSelBg, parts...))
+		} else {
+			b.WriteString(renderTextLine(m.width, parts...))
+		}
 	}
 	return b.String()
 }

@@ -15,6 +15,7 @@ type configLoadedMsg struct {
 	RequestID requestID
 	Target    string
 	Config    *api.Config
+	Silent    bool
 	Err       error
 }
 
@@ -59,13 +60,21 @@ func (m *configModel) modalActive() bool {
 }
 
 func (m *configModel) load() tea.Cmd {
+	return m.loadWithSilent(false)
+}
+
+func (m *configModel) loadSilent() tea.Cmd {
+	return m.loadWithSilent(true)
+}
+
+func (m *configModel) loadWithSilent(silent bool) tea.Cmd {
 	id := m.loadRequests.Begin(configLoadTarget)
 	cli := m.cli
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(m.ctx, reqTimeout)
 		defer cancel()
 		c, err := cli.Configs(ctx)
-		return configLoadedMsg{RequestID: id, Target: configLoadTarget, Config: c, Err: err}
+		return configLoadedMsg{RequestID: id, Target: configLoadTarget, Config: c, Silent: silent, Err: err}
 	}
 }
 
@@ -198,6 +207,9 @@ func (m *configModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 			return nil, "config: " + v.Err.Error(), true
 		}
 		m.cfg = v.Config
+		if v.Silent {
+			return nil, "", false
+		}
 		return nil, "config loaded", false
 	case configChangedMsg:
 		if !m.mutationRequests.IsCurrent(v.RequestID, v.Target) {

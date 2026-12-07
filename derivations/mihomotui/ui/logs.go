@@ -297,9 +297,9 @@ func (m *logsModel) maxScroll() int {
 }
 
 func (m *logsModel) viewLines() int {
-	v := m.height - 3
-	if v < 3 {
-		v = 3
+	v := m.height - 2
+	if v < 1 {
+		v = 1
 	}
 	return v
 }
@@ -349,7 +349,7 @@ func (m *logsModel) View() string {
 	if end > len(lines) {
 		end = len(lines)
 	}
-	for _, line := range lines[start:end] {
+	for idx, line := range lines[start:end] {
 		col := stBase
 		switch strings.ToLower(line.typ) {
 		case "debug":
@@ -361,10 +361,13 @@ func (m *logsModel) View() string {
 		case "info":
 			col = stOK
 		}
+		if idx > 0 {
+			b.WriteByte('\n')
+		}
 		b.WriteString(renderTextLine(m.width,
 			segment(col, "["+line.typ+"] "),
 			segment(col, line.text),
-		) + "\n")
+		))
 	}
 	if len(lines) == 0 {
 		if m.search != "" {

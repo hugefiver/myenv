@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"mihomotui/api"
 	"mihomotui/internal/termtext"
@@ -456,7 +455,7 @@ func (m *rulesModel) View() string {
 	}
 	b.WriteString(renderTextLine(m.width, title...) + "\n\n")
 
-	view := m.height - 4
+	view := m.height - 3
 	if view < 1 {
 		view = 1
 	}
@@ -475,21 +474,30 @@ func (m *rulesModel) View() string {
 		}
 		for i := m.ruleScroll; i < end; i++ {
 			r := rows[i]
+			selected := i == m.ruleCursor
 			cur, curStyle, rowStyle := "  ", stPlain, stPlain
-			if i == m.ruleCursor {
-				cur, curStyle = "▸ ", stMark
-				rowStyle = lipgloss.NewStyle().Bold(true)
+			if selected {
+				cur, curStyle = "▸ ", stSelMark
+				rowStyle = stSelName
 			}
 			payload := r.payload
 			if r.size > 0 {
 				payload += fmt.Sprintf(" (%d)", r.size)
 			}
-			b.WriteString(renderTextLine(m.width,
+			parts := []textSegment{
 				segment(curStyle, cur),
 				segment(stCyan, termtext.PadRight(r.typ, 18)),
 				segment(rowStyle, termtext.PadRight(payload, 44)),
 				segment(stOK, r.proxy),
-			) + "\n")
+			}
+			if i > m.ruleScroll {
+				b.WriteByte('\n')
+			}
+			if selected {
+				b.WriteString(renderHighlightedLine(m.width, colSelBg, parts...))
+			} else {
+				b.WriteString(renderTextLine(m.width, parts...))
+			}
 		}
 		return b.String()
 	}
@@ -507,19 +515,30 @@ func (m *rulesModel) View() string {
 	}
 	for i := m.provScroll; i < end; i++ {
 		p := provs[i]
+		selected := i == m.provCursor
 		cur, curStyle, rowStyle := "  ", stPlain, stPlain
-		if i == m.provCursor {
-			cur, curStyle = "▸ ", stMark
-			rowStyle = lipgloss.NewStyle().Bold(true)
+		metaStyle := stMuted
+		if selected {
+			cur, curStyle = "▸ ", stSelMark
+			rowStyle = stSelName
+			metaStyle = stBase
 		}
-		b.WriteString(renderTextLine(m.width,
+		parts := []textSegment{
 			segment(curStyle, cur),
 			segment(rowStyle, termtext.PadRight(p.name, 26)),
 			segment(stCyan, termtext.PadRight(p.behavior, 12)),
-			segment(stMuted, termtext.PadRight(p.vehicleType, 10)),
+			segment(metaStyle, termtext.PadRight(p.vehicleType, 10)),
 			segment(stOK, termtext.PadRight(formatInt(p.ruleCount), 10)),
-			segment(stMuted, shortTimestamp(p.updatedAt)),
-		) + "\n")
+			segment(metaStyle, shortTimestamp(p.updatedAt)),
+		}
+		if i > m.provScroll {
+			b.WriteByte('\n')
+		}
+		if selected {
+			b.WriteString(renderHighlightedLine(m.width, colSelBg, parts...))
+		} else {
+			b.WriteString(renderTextLine(m.width, parts...))
+		}
 	}
 	return b.String()
 }
