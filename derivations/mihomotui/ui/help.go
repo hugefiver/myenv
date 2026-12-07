@@ -27,16 +27,23 @@ func helpFor(t tab, mode string) string {
 	case tabTraffic:
 		return "r retry  1-8 tabs  q quit"
 	case tabProfiles:
-		if mode == "import" {
+		switch mode {
+		case "import":
 			return "enter import  esc cancel"
-		}
-		if mode == "rename" {
-			return "enter save name  esc cancel"
-		}
-		if mode == "confirm" {
+		case "rename":
+			return "enter save  esc cancel"
+		case "setting-edit":
+			return "enter save (empty clears)  esc cancel"
+		case "confirm":
 			return "y/d confirm delete  esc cancel"
+		case "preview":
+			return "↑↓/pg scroll  enter apply profile  esc/v close"
+		case "overrides":
+			return "tab settings  n merge  N script  i import  space enable  g global  b bind  [/] order  e edit  r rename  d del  v preview  A apply"
+		case "settings":
+			return "tab profiles  ↑↓ move  enter/space edit/cycle  x clear  C reset all  g global/profile  v preview  A apply"
 		}
-		return "i import  enter apply  r rename  e edit  d delete  R refresh URL  ↑↓ move  1-8 tabs  q quit"
+		return "tab/o overrides  s/S settings  v preview  i import  enter apply  r rename  e edit  d del  R refresh  1-8 tabs  q quit"
 	case tabConfig:
 		return "m mode  t tun  k stack  u unified  i ipv6  a lan  s sniff  c tcp  l level  f fakeip  d dns  D query  g geo  r refresh  q quit"
 	}

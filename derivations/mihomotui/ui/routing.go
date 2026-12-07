@@ -160,7 +160,7 @@ func (a *App) dispatchOwned(msg tea.Msg) tea.Cmd {
 		} else {
 			cmd, status, isErr = a.config.Update(v)
 		}
-	case profileResultMsg, profileEditedMsg:
+	case profileResultMsg, profileEditedMsg, overrideEditedMsg:
 		cmd, status, isErr = a.profiles.Update(v)
 	case configLoadedMsg:
 		current := a.config.loadRequests.IsCurrent(v.RequestID, v.Target)

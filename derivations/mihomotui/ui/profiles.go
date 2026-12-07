@@ -21,47 +21,88 @@ type profileEditedMsg struct {
 	err  error
 }
 
+type profileSubView uint8
+
+const (
+	profileSubList profileSubView = iota
+	profileSubOverrides
+	profileSubSettings
+)
+
 type profilesModel struct {
-	ctx             context.Context
-	cli             *api.Client
-	store           *profiles.Store
-	entries         []profiles.Entry
-	activeID        string
-	request         profileRequest
-	requestNo       requestID
-	busy            bool
-	cursor          int
-	scroll          int
-	width           int
-	height          int
-	importing       bool
-	renaming        bool
-	renameID        string
-	confirmDeleteID string
-	input           string
+	ctx              context.Context
+	cli              *api.Client
+	store            *profiles.Store
+	entries          []profiles.Entry
+	overrides        []profiles.OverrideEntry
+	globalSettings   *profiles.SettingsPatch
+	activeID         string
+	request          profileRequest
+	requestNo        requestID
+	busy             bool
+	subView          profileSubView
+	cursor           int
+	scroll           int
+	overrideCursor   int
+	overrideScroll   int
+	settingsCursor   int
+	settingsScroll   int
+	settingsGlobal   bool
+	width            int
+	height           int
+	importing        bool
+	renaming         bool
+	renameID         string
+	confirmDeleteID  string
+	overrideInput    overrideInputMode
+	overrideTargetID string
+	confirmDelOvID   string
+	editingSetting   bool
+	previewOpen      bool
+	previewProfile   string
+	previewApplied   []string
+	previewLogs      []string
+	previewLines     []string
+	previewErr       string
+	previewScroll    int
+	input            string
 }
 
 func newProfilesModel(ctx context.Context, cli *api.Client, store *profiles.Store) *profilesModel {
-	model := &profilesModel{ctx: ctx, cli: cli, store: store}
+	model := &profilesModel{ctx: ctx, cli: cli, store: store, settingsGlobal: true}
 	model.syncFromStore()
 	return model
 }
 
 func (m *profilesModel) helpMode() string {
+	if m.previewOpen {
+		return "preview"
+	}
 	if m.importing {
 		return "import"
 	}
-	if m.renaming {
+	if m.renaming || m.overrideInput != overrideInputNone {
 		return "rename"
 	}
-	if m.confirmDeleteID != "" {
+	if m.editingSetting {
+		return "setting-edit"
+	}
+	if m.confirmDeleteID != "" || m.confirmDelOvID != "" {
 		return "confirm"
+	}
+	switch m.subView {
+	case profileSubOverrides:
+		return "overrides"
+	case profileSubSettings:
+		return "settings"
 	}
 	return ""
 }
 
 func (m *profilesModel) modalActive() bool {
-	return m.importing || m.renaming || m.confirmDeleteID != ""
+	return m.importing || m.renaming || m.confirmDeleteID != "" ||
+		m.overrideInput != overrideInputNone || m.confirmDelOvID != "" ||
+		m.editingSetting || m.previewOpen
 }
 
 func (m *profilesModel) syncFromStore() {
@@ -69,6 +110,11 @@ func (m *profilesModel) syncFromStore() {
 	if entry, ok := m.entryAt(m.cursor); ok {
 		selected = entry.ID
 	}
+	selectedOv := ""
+	if ov, ok := m.overrideAt(m.overrideCursor); ok {
+		selectedOv = ov.ID
+	}
+
 	snapshot := m.store.Snapshot()
 	m.entries = append(m.entries[:0], snapshot.Profiles...)
 	sort.Slice(m.entries, func(i, j int) bool {
@@ -78,15 +124,40 @@ func (m *profilesModel) syncFromStore() {
 		return m.entries[i].CreatedAt.Before(m.entries[j].CreatedAt)
 	})
 	m.activeID = snapshot.ActiveID
+	m.overrides = append(m.overrides[:0], snapshot.Overrides...)
+	m.globalSettings = snapshot.GlobalSettings.Clone()
+
 	if selected != "" {
+		matched := false
 		for i := range m.entries {
 			if m.entries[i].ID == selected {
 				m.cursor = i
-				return
+				matched = true
+				break
 			}
 		}
+		if !matched {
+			m.cursor = normalizedCursor(m.cursor, len(m.entries))
+		}
+	} else {
+		m.cursor = normalizedCursor(m.cursor, len(m.entries))
 	}
-	m.cursor = normalizedCursor(m.cursor, len(m.entries))
+
+	if selectedOv != "" {
+		matched := false
+		for i := range m.overrides {
+			if m.overrides[i].ID == selectedOv {
+				m.overrideCursor = i
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			m.overrideCursor = normalizedCursor(m.overrideCursor, len(m.overrides))
+		}
+	} else {
+		m.overrideCursor = normalizedCursor(m.overrideCursor, len(m.overrides))
+	}
 }
 
 func normalizedCursor(cursor, length int) int {
@@ -121,39 +192,99 @@ func (m *profilesModel) Update(msg tea.Msg) (tea.Cmd, string, bool) {
 			return nil, fmt.Sprintf("editor failed: %v", value.err), true
 		}
 		return nil, fmt.Sprintf("edited %s (press enter to apply)", value.name), false
+	case overrideEditedMsg:
+		m.syncFromStore()
+		if value.err != nil {
+			return nil, fmt.Sprintf("editor failed: %v", value.err), true
+		}
+		return nil, fmt.Sprintf("edited override %s (press v to preview or A to apply)", value.name), false
 	case tea.PasteMsg:
-		if m.importing || m.renaming {
+		if m.importing || m.renaming || m.overrideInput != overrideInputNone || m.editingSetting {
 			m.input += value.Content
 		}
 		return nil, "", false
 	case tea.MouseWheelMsg:
-		if m.modalActive() {
-			return nil, "", false
-		}
-		switch value.Button {
-		case tea.MouseWheelUp:
-			m.cursor = normalizedCursor(m.cursor-1, len(m.entries))
-		case tea.MouseWheelDown:
-			m.cursor = normalizedCursor(m.cursor+1, len(m.entries))
-		}
-		return nil, "", false
+		return m.handleMouseWheel(value)
 	case tea.MouseClickMsg:
-		if m.modalActive() || value.Button != tea.MouseLeft {
-			return nil, "", false
-		}
-		// tab=0, frame border=1, title=2, blank=3, rows start at y=4.
-		idx := m.scroll + (value.Y - 4)
-		if idx >= 0 && idx < len(m.entries) {
-			m.cursor = idx
-		}
-		return nil, "", false
+		return m.handleMouseClick(value)
 	case tea.KeyPressMsg:
 		return m.handleKey(value)
 	}
 	return nil, "", false
 }
 
+func (m *profilesModel) handleMouseWheel(ev tea.MouseWheelMsg) (tea.Cmd, string, bool) {
+	if m.previewOpen {
+		maxScroll := len(m.previewLines) - m.previewViewHeight()
+		if maxScroll < 0 {
+			maxScroll = 0
+		}
+		switch ev.Button {
+		case tea.MouseWheelUp:
+			if m.previewScroll > 0 {
+				m.previewScroll--
+			}
+		case tea.MouseWheelDown:
+			if m.previewScroll < maxScroll {
+				m.previewScroll++
+			}
+		}
+		return nil, "", false
+	}
+	if m.modalActive() {
+		return nil, "", false
+	}
+	delta := 0
+	switch ev.Button {
+	case tea.MouseWheelUp:
+		delta = -1
+	case tea.MouseWheelDown:
+		delta = 1
+	default:
+		return nil, "", false
+	}
+	switch m.subView {
+	case profileSubOverrides:
+		m.overrideCursor = normalizedCursor(m.overrideCursor+delta, len(m.overrides))
+	case profileSubSettings:
+		m.settingsCursor = normalizedCursor(m.settingsCursor+delta, len(settingFields))
+	default:
+		m.cursor = normalizedCursor(m.cursor+delta, len(m.entries))
+	}
+	return nil, "", false
+}
+
+func (m *profilesModel) handleMouseClick(ev tea.MouseClickMsg) (tea.Cmd, string, bool) {
+	if m.modalActive() || ev.Button != tea.MouseLeft {
+		return nil, "", false
+	}
+	switch m.subView {
+	case profileSubOverrides:
+		// tab=0, border=1, subheader=2, info=3, blank=4, rows start at y=5
+		idx := m.overrideScroll + (ev.Y - 5)
+		if idx >= 0 && idx < len(m.overrides) {
+			m.overrideCursor = idx
+		}
+	case profileSubSettings:
+		// tab=0, border=1, subheader=2, scope=3, blank=4, rows start at y=5
+		idx := m.settingsScroll + (ev.Y - 5)
+		if idx >= 0 && idx < len(settingFields) {
+			m.settingsCursor = idx
+		}
+	default:
+		// tab=0, border=1, subheader=2, blank=3, rows start at y=4
+		idx := m.scroll + (ev.Y - 4)
+		if idx >= 0 && idx < len(m.entries) {
+			m.cursor = idx
+		}
+	}
+	return nil, "", false
+}
+
 func (m *profilesModel) handleKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
+	if m.previewOpen {
+		return m.handlePreviewKey(key)
+	}
 	if m.importing {
 		return m.handleImportKey(key)
 	}
@@ -163,7 +294,17 @@ func (m *profilesModel) handleKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
 	if m.confirmDeleteID != "" {
 		return m.handleConfirmDeleteKey(key)
 	}
+	switch m.subView {
+	case profileSubOverrides:
+		return m.handleOverridesKey(key)
+	case profileSubSettings:
+		return m.handleSettingsKey(key)
+	}
+
 	switch key.Code {
+	case tea.KeyTab:
+		m.subView = profileSubOverrides
+		return nil, "", false
 	case tea.KeyUp:
 		m.cursor = normalizedCursor(m.cursor-1, len(m.entries))
 	case tea.KeyDown:
@@ -200,6 +341,20 @@ func (m *profilesModel) handleKey(key tea.KeyPressMsg) (tea.Cmd, string, bool) {
 			}
 		case "R":
 			return m.refreshURL(m.cursor)
+		case "o":
+			m.subView = profileSubOverrides
+		case "s":
+			m.subView = profileSubSettings
+			if _, ok := m.entryAt(m.cursor); ok {
+				m.settingsGlobal = false
+			} else {
+				m.settingsGlobal = true
+			}
+		case "S":
+			m.subView = profileSubSettings
+			m.settingsGlobal = true
+		case "v":
+			return m.openPreview()
 		}
 	}
 	return nil, "", false
@@ -302,13 +457,67 @@ func (m *profilesModel) editProfile(index int) (tea.Cmd, string, bool) {
 	}), "opening editor for " + termtext.SingleLine(name), false
 }
 
-func (m *profilesModel) View() string {
-	var output strings.Builder
-	title := []textSegment{segment(stTitle, "Profiles")}
-	if m.confirmDeleteID != "" {
-		title = append(title, segment(stErr, "  CONFIRM DELETE (y/d confirm, esc cancel)"))
+func (m *profilesModel) renderSubHeader() string {
+	pStyle, oStyle, sStyle := stMuted, stMuted, stMuted
+	switch m.subView {
+	case profileSubOverrides:
+		oStyle = stTitle
+	case profileSubSettings:
+		sStyle = stTitle
+	default:
+		pStyle = stTitle
 	}
-	output.WriteString(renderTextLine(m.width, title...) + "\n\n")
+	parts := []textSegment{
+		segment(pStyle, fmt.Sprintf("Profiles (%d)", len(m.entries))),
+		segment(stMuted, "  |  "),
+		segment(oStyle, fmt.Sprintf("Overrides (%d)", len(m.overrides))),
+		segment(stMuted, "  |  "),
+		segment(sStyle, fmt.Sprintf("Settings (G:%d)", countSettingsFields(m.globalSettings))),
+	}
+	if m.confirmDeleteID != "" {
+		parts = append(parts, segment(stErr, "  CONFIRM DELETE (y/d confirm, esc cancel)"))
+	}
+	return renderTextLine(m.width, parts...)
+}
+
+func (m *profilesModel) overrideSummaryFor(entry profiles.Entry) string {
+	globalCount := 0
+	for _, ov := range m.overrides {
+		if ov.Enabled && ov.Global {
+			globalCount++
+		}
+	}
+	localCount := 0
+	byID := make(map[string]profiles.OverrideEntry, len(m.overrides))
+	for _, ov := range m.overrides {
+		byID[ov.ID] = ov
+	}
+	for _, ref := range entry.Overrides {
+		if ov, ok := byID[ref]; ok && ov.Enabled && !ov.Global {
+			localCount++
+		}
+	}
+	gSet := countSettingsFields(m.globalSettings)
+	pSet := countSettingsFields(entry.Settings)
+	if globalCount == 0 && localCount == 0 && gSet == 0 && pSet == 0 {
+		return ""
+	}
+	return fmt.Sprintf("overrides: %d global + %d local  |  settings: global(%d) profile(%d)", globalCount, localCount, gSet, pSet)
+}
+
+func (m *profilesModel) View() string {
+	if m.previewOpen {
+		return m.renderPreviewView()
+	}
+	if m.subView == profileSubOverrides {
+		return m.renderOverridesView()
+	}
+	if m.subView == profileSubSettings {
+		return m.renderSettingsView()
+	}
+
+	var output strings.Builder
+	output.WriteString(m.renderSubHeader() + "\n\n")
 	if m.importing {
 		output.WriteString(renderTextLine(m.width,
 			segment(stMuted, "Import: "),
@@ -329,11 +538,11 @@ func (m *profilesModel) View() string {
 	}
 	if len(m.entries) == 0 {
 		output.WriteString(renderTextLine(m.width, segment(stMuted, "no profiles imported")) + "\n\n")
-		output.WriteString(renderTextLine(m.width, segment(stMuted, "[i] import from file or URL")))
+		output.WriteString(renderTextLine(m.width, segment(stMuted, "[i] import from file or URL  [o] overrides  [S] global settings")))
 		return output.String()
 	}
 
-	listHeight := m.height - 7
+	listHeight := m.height - 8
 	if listHeight < 3 {
 		listHeight = 3
 	}
@@ -390,6 +599,9 @@ func (m *profilesModel) View() string {
 			if summary := formatSubscriptionSummary(sub); summary != "" {
 				output.WriteString(renderTextLine(m.width, segment(stMuted, "sub:  "), segment(stCyan, summary)) + "\n")
 			}
+		}
+		if ovSummary := m.overrideSummaryFor(entry); ovSummary != "" {
+			output.WriteString(renderTextLine(m.width, segment(stMuted, "hook: "), segment(stOK, ovSummary)) + "\n")
 		}
 		output.WriteString(renderTextLine(m.width, segment(stMuted, "time: "), segment(stMuted, entry.UpdatedAt.Format("2006-01-02 15:04:05"))) + "\n")
 	}
