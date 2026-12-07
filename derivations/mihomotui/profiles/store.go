@@ -23,6 +23,8 @@ var (
 	ErrActiveIDPersistence = errors.New("active profile ID persistence failed")
 	// ErrProfileNotFound is returned when an ID does not exist in the store.
 	ErrProfileNotFound = errors.New("profile not found")
+	// ErrOverrideNotFound is returned when an override ID does not exist in the store.
+	ErrOverrideNotFound = errors.New("override not found")
 )
 
 // Kind identifies how a profile entered the store.
@@ -32,6 +34,26 @@ const (
 	KindFile Kind = "file"
 	KindURL  Kind = "url"
 )
+
+// OverrideKind identifies whether an override is a YAML merge or JS script.
+type OverrideKind string
+
+const (
+	OverrideMerge  OverrideKind = "merge"
+	OverrideScript OverrideKind = "script"
+)
+
+// OverrideEntry is one owned merge YAML or JS script override.
+type OverrideEntry struct {
+	ID        string       `json:"id"`
+	Name      string       `json:"name"`
+	Kind      OverrideKind `json:"kind"`
+	File      string       `json:"file"`
+	Enabled   bool         `json:"enabled"`
+	Global    bool         `json:"global"`
+	CreatedAt time.Time    `json:"created_at"`
+	UpdatedAt time.Time    `json:"updated_at"`
+}
 
 // SubscriptionInfo captures traffic quota and expiry from Subscription-Userinfo.
 type SubscriptionInfo struct {
@@ -49,15 +71,19 @@ type Entry struct {
 	File         string            `json:"file"`
 	URL          string            `json:"url,omitempty"`
 	Subscription *SubscriptionInfo `json:"subscription,omitempty"`
+	Overrides    []string          `json:"overrides,omitempty"`
+	Settings     *SettingsPatch    `json:"settings,omitempty"`
 	CreatedAt    time.Time         `json:"created_at"`
 	UpdatedAt    time.Time         `json:"updated_at"`
 }
 
 // Snapshot is the complete persisted profile index.
 type Snapshot struct {
-	Version  int     `json:"version"`
-	ActiveID string  `json:"active_id,omitempty"`
-	Profiles []Entry `json:"profiles"`
+	Version        int             `json:"version"`
+	ActiveID       string          `json:"active_id,omitempty"`
+	Profiles       []Entry         `json:"profiles"`
+	Overrides      []OverrideEntry `json:"overrides,omitempty"`
+	GlobalSettings *SettingsPatch  `json:"global_settings,omitempty"`
 }
 
 // Downloader is intentionally structural so api.Client can satisfy it directly.
@@ -104,6 +130,9 @@ func Open(root string, downloader Downloader) (*Store, error) {
 	}
 	if err := mkdirPrivate(filepath.Join(root, profileDirectoryName)); err != nil {
 		return nil, fmt.Errorf("create profiles directory: %w", err)
+	}
+	if err := mkdirPrivate(filepath.Join(root, overrideDirectoryName)); err != nil {
+		return nil, fmt.Errorf("create overrides directory: %w", err)
 	}
 
 	store := &Store{
@@ -221,7 +250,7 @@ func (s *Store) PrepareActivation(id string) (*Activation, error) {
 		}
 	}()
 
-	payload, err := s.Read(id)
+	payload, err := s.compose(id)
 	if err != nil {
 		return nil, err
 	}

@@ -63,16 +63,28 @@ func emptySnapshot() Snapshot {
 }
 
 func cloneSnapshot(state Snapshot) Snapshot {
-	copy := state
-	copy.Profiles = make([]Entry, len(state.Profiles))
+	out := state
+	out.Profiles = make([]Entry, len(state.Profiles))
 	for i, entry := range state.Profiles {
 		if entry.Subscription != nil {
 			sub := *entry.Subscription
 			entry.Subscription = &sub
 		}
-		copy.Profiles[i] = entry
+		if len(entry.Overrides) > 0 {
+			entry.Overrides = append([]string(nil), entry.Overrides...)
+		} else {
+			entry.Overrides = nil
+		}
+		entry.Settings = entry.Settings.Clone()
+		out.Profiles[i] = entry
 	}
-	return copy
+	if len(state.Overrides) > 0 {
+		out.Overrides = append([]OverrideEntry(nil), state.Overrides...)
+	} else {
+		out.Overrides = nil
+	}
+	out.GlobalSettings = state.GlobalSettings.Clone()
+	return out
 }
 
 func parseSubscriptionHeader(raw string) *SubscriptionInfo {
@@ -157,6 +169,38 @@ func validateSnapshot(state Snapshot) error {
 			return fmt.Errorf("active profile %q does not exist", state.ActiveID)
 		}
 	}
+	knownOverrides := make(map[string]struct{}, len(state.Overrides))
+	for _, ov := range state.Overrides {
+		if !profileIDPattern.MatchString(ov.ID) {
+			return fmt.Errorf("invalid override ID %q", ov.ID)
+		}
+		if _, exists := knownOverrides[ov.ID]; exists {
+			return fmt.Errorf("duplicate override ID %q", ov.ID)
+		}
+		knownOverrides[ov.ID] = struct{}{}
+		if ov.Name == "" {
+			return fmt.Errorf("override %q has an empty name", ov.ID)
+		}
+		if ov.Kind != OverrideMerge && ov.Kind != OverrideScript {
+			return fmt.Errorf("override %q has invalid kind %q", ov.ID, ov.Kind)
+		}
+		if ov.File != overrideFileName(ov.ID, ov.Kind) {
+			return fmt.Errorf("override %q has invalid owned path %q", ov.ID, ov.File)
+		}
+		if ov.CreatedAt.IsZero() || ov.UpdatedAt.IsZero() {
+			return fmt.Errorf("override %q has zero timestamps", ov.ID)
+		}
+		if ov.UpdatedAt.Before(ov.CreatedAt) {
+			return fmt.Errorf("override %q updated before creation", ov.ID)
+		}
+	}
+	for _, entry := range state.Profiles {
+		for _, ovID := range entry.Overrides {
+			if _, exists := knownOverrides[ovID]; !exists {
+				return fmt.Errorf("profile %q references unknown override %q", entry.ID, ovID)
+			}
+		}
+	}
 	return nil
 }
 
@@ -204,4 +248,15 @@ func profileNameFromURL(rawURL string) (string, error) {
 
 func profileFileName(id string) string {
 	return profileDirectoryName + "/" + id + ".yaml"
+}
+
+func overrideExt(kind OverrideKind) string {
+	if kind == OverrideScript {
+		return ".js"
+	}
+	return ".yaml"
+}
+
+func overrideFileName(id string, kind OverrideKind) string {
+	return overrideDirectoryName + "/" + id + overrideExt(kind)
 }

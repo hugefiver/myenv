@@ -10,8 +10,9 @@ import (
 )
 
 var (
-	ownedProfilePattern = regexp.MustCompile(`^([0-9a-f]{32})\.yaml$`)
-	deleteTempPattern   = regexp.MustCompile(`^\.mihomotui-delete-([0-9a-f]{32})\.tmp$`)
+	ownedProfilePattern  = regexp.MustCompile(`^([0-9a-f]{32})\.yaml$`)
+	ownedOverridePattern = regexp.MustCompile(`^([0-9a-f]{32})\.(yaml|js)$`)
+	deleteTempPattern    = regexp.MustCompile(`^\.mihomotui-delete-([0-9a-f]{32})\.tmp$`)
 )
 
 func (s *Store) reconcileOwnedArtifacts(state Snapshot) error {
@@ -81,6 +82,70 @@ func (s *Store) reconcileOwnedArtifacts(state Snapshot) error {
 			}
 		}
 	}
+
+	if err := s.reconcileOverrides(state); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) reconcileOverrides(state Snapshot) error {
+	referenced := make(map[string]OverrideEntry, len(state.Overrides))
+	for _, ov := range state.Overrides {
+		referenced[ov.ID] = ov
+	}
+	dir := s.overridesDir()
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if matches := deleteTempPattern.FindStringSubmatch(name); matches != nil {
+			id := matches[1]
+			temporary := filepath.Join(dir, name)
+			if ov, keep := referenced[id]; keep {
+				canonical := s.overridePath(ov.ID, ov.Kind)
+				_, statErr := os.Lstat(canonical)
+				if errors.Is(statErr, os.ErrNotExist) {
+					if err := s.replaceFn(temporary, canonical); err != nil {
+						return fmt.Errorf("restore override %q: %w", id, err)
+					}
+				} else if statErr != nil {
+					return statErr
+				} else if err := removeOwnedPath(temporary); err != nil {
+					return err
+				}
+			} else if err := removeOwnedPath(temporary); err != nil {
+				return err
+			}
+			continue
+		}
+		if isStageTemp(name) {
+			if err := removeOwnedPath(filepath.Join(dir, name)); err != nil {
+				return err
+			}
+		}
+	}
+	entries, err = os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		matches := ownedOverridePattern.FindStringSubmatch(entry.Name())
+		if matches == nil {
+			continue
+		}
+		ov, keep := referenced[matches[1]]
+		if !keep || entry.Name() != ov.ID+overrideExt(ov.Kind) {
+			if err := removeOwnedPath(filepath.Join(dir, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -95,6 +160,19 @@ func (s *Store) validateReferencedFiles(state Snapshot) error {
 			return fmt.Errorf("profile %q is not a regular file", entry.ID)
 		}
 		if err := chmodPrivate(profilePath); err != nil {
+			return err
+		}
+	}
+	for _, ov := range state.Overrides {
+		ovPath := s.overridePath(ov.ID, ov.Kind)
+		info, err := os.Lstat(ovPath)
+		if err != nil {
+			return fmt.Errorf("override %q: %w", ov.ID, err)
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("override %q is not a regular file", ov.ID)
+		}
+		if err := chmodPrivate(ovPath); err != nil {
 			return err
 		}
 	}

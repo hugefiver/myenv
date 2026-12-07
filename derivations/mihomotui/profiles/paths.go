@@ -8,7 +8,10 @@ import (
 	"runtime"
 )
 
-const profileDirectoryName = "profiles"
+const (
+	profileDirectoryName  = "profiles"
+	overrideDirectoryName = "overrides"
+)
 
 // ResolveDataDir returns the platform-specific application data directory.
 func ResolveDataDir() (string, error) {
@@ -61,4 +64,16 @@ func (s *Store) activePath() string {
 
 func (s *Store) deleteTempPath(id string) string {
 	return filepath.Join(s.root, profileDirectoryName, ".mihomotui-delete-"+id+".tmp")
+}
+
+func (s *Store) overridesDir() string {
+	return filepath.Join(s.root, overrideDirectoryName)
+}
+
+func (s *Store) overridePath(id string, kind OverrideKind) string {
+	return filepath.Join(s.root, overrideDirectoryName, id+overrideExt(kind))
+}
+
+func (s *Store) overrideDeleteTempPath(id string) string {
+	return filepath.Join(s.root, overrideDirectoryName, ".mihomotui-delete-"+id+".tmp")
 }
