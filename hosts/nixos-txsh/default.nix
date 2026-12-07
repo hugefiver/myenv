@@ -8,12 +8,14 @@
   pkgs,
   unstable,
   system,
+  modulesPath,
   ...
 }: {
   imports =
     [
       # Include the results of the hardware scan.
       #./hardware-configuration.nix
+      (modulesPath + "/profiles/qemu-guest.nix")
 
       inputs.disko.nixosModules.disko
       inputs.nixos-facter-modules.nixosModules.facter
@@ -30,12 +32,7 @@
   # generate `facter.json` near this file
   # hardware.facter.reportPath = "./facter.json";
 
-  hardware.facter.reportPath =
-    if builtins.pathExists ./facter.json
-    then "./facter.json"
-    else if builtins.pathExists /etc/nixos/local/facter.json
-    then "/etc/nixos/local/facter.json"
-    else null;
+  hardware.facter.reportPath = ./facter.json;
 
   nix.settings.substituters = lib.mkForce [
     "https://mirror.sjtu.edu.cn/nix-channels/store"

@@ -5,6 +5,7 @@
   pkgs,
   unstable,
   system,
+  modulesPath,
   ...
 } @ args: {
   _module.args = {
@@ -13,6 +14,8 @@
 
   imports =
     [
+      (modulesPath + "/profiles/qemu-guest.nix")
+
       inputs.disko.nixosModules.disko
       inputs.nixos-facter-modules.nixosModules.facter
 
@@ -27,12 +30,7 @@
     ]
     ++ lib.optional (builtins.pathExists /etc/nixos/local/bwh1.nix) [/etc/nixos/local/bwh1.nix];
 
-  hardware.facter.reportPath =
-    if builtins.pathExists ./facter.json
-    then "./facter.json"
-    else if builtins.pathExists /etc/nixos/local/facter.json
-    then "/etc/nixos/local/facter.json"
-    else null;
+  hardware.facter.reportPath = ./facter.json;
   # hardware.facter.reportPath = "${self}/facter.json";
 
   # nix.settings.substituters = lib.mkForce [
